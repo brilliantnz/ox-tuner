@@ -410,8 +410,7 @@ fn std_target_supported(definition: &mut Definition, target: &str) -> bool {
 fn open_menu(definition: &mut Definition, fields: &[&str], dialog: Option<&str>) -> usize {
     let title = fields
         .first()
-        .map(|field| crate::fields::unquote(field).to_owned())
-        .unwrap_or_default();
+        .map_or_default(|field| crate::fields::unquote(field).to_owned());
 
     let conditions = fields
         .get(1..)

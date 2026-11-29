@@ -29,17 +29,14 @@ fn record(info: &PanicHookInfo<'_>) {
         .copied()
         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
         .unwrap_or("panic");
-    let location = info
-        .location()
-        .map(|location| {
-            format!(
-                "{}:{}:{}",
-                location.file(),
-                location.line(),
-                location.column()
-            )
-        })
-        .unwrap_or_default();
+    let location = info.location().map_or_default(|location| {
+        format!(
+            "{}:{}:{}",
+            location.file(),
+            location.line(),
+            location.column()
+        )
+    });
     let backtrace = Backtrace::force_capture();
 
     tracing::error!(

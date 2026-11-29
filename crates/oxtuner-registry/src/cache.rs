@@ -492,8 +492,7 @@ mod tests {
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_nanos())
-                .unwrap_or_default()
+                .map_or_default(|elapsed| elapsed.as_nanos())
         ));
         fs::create_dir_all(&path).expect("a test root is created");
 

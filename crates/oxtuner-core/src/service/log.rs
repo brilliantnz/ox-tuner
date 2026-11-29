@@ -62,8 +62,7 @@ pub(super) fn start_log(
     let column_names: Vec<String> = columns.iter().map(|column| column.name.clone()).collect();
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis())
-        .unwrap_or_default();
+        .map_or_default(|elapsed| elapsed.as_millis());
     let path = directory.join(format!("oxtuner-{stamp}.csv"));
     match Logger::start(&path, columns, log.clone()) {
         Ok(logger) => {

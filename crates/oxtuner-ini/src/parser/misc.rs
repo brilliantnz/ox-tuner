@@ -181,8 +181,7 @@ pub(crate) fn parse_controller_commands(
                 command.description = Some(
                     fields
                         .get(1)
-                        .map(|field| crate::fields::unquote(field).to_owned())
-                        .unwrap_or_default(),
+                        .map_or_default(|field| crate::fields::unquote(field).to_owned()),
                 );
             }
             section.understand(*line);
@@ -370,8 +369,7 @@ fn apply_reference_table_key(
             table.solutions.push((
                 fields
                     .first()
-                    .map(|field| crate::fields::unquote(field).to_owned())
-                    .unwrap_or_default(),
+                    .map_or_default(|field| crate::fields::unquote(field).to_owned()),
                 fields.get(1).map_or_else(String::new, |f| (*f).to_owned()),
             ));
         }

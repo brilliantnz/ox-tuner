@@ -19,7 +19,8 @@ members = [
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.92"
+# `Option/Result::map_or_default` sets this floor; do not lower it without auditing its call sites.
+rust-version = "1.100"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/brilliantnz/ox-tuner"
 
@@ -107,6 +108,9 @@ module_name_repetitions = "allow"
 must_use_candidate = "allow"
 module_inception = "allow"
 enum_glob_use = "allow"
+# Temporary: oxtuner-app still uses the pre-1.100 spelling on
+# refactor/app-domain-structure. Remove this when that branch is merged.
+map_unwrap_or = "allow"
 
 # Criterion keeps its own profiles in `target/criterion`; unwinding debug info
 # in the bench profile is what lets `samply` / `instruments` resolve symbols
