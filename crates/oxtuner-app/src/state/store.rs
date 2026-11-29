@@ -78,8 +78,7 @@ fn write_json_using<T: Serialize>(
 pub(crate) fn quarantine(path: &Path) -> io::Result<PathBuf> {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or_default();
+        .map_or_default(|elapsed| elapsed.as_secs());
     let backup = path.with_extension(format!("invalid-{stamp}.json"));
     fs::rename(path, &backup)?;
     Ok(backup)

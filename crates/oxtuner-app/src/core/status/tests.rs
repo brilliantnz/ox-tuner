@@ -94,19 +94,19 @@ fn dialog() -> DialogView {
 fn only_an_edit_or_a_save_moves_the_tune_revision() {
     let mut status = CoreStatus::default();
 
-    status.apply(Update::Dialog {
+    status.fold_update(Update::Dialog {
         dialog: dialog(),
         edited: false,
     });
     assert_eq!(status.tune_revision, 0, "a read is not a change");
 
-    status.apply(Update::Dialog {
+    status.fold_update(Update::Dialog {
         dialog: dialog(),
         edited: true,
     });
     assert_eq!(status.tune_revision, 1);
 
-    status.apply(Update::Saved(SaveReport {
+    status.fold_update(Update::Saved(SaveReport {
         path: "/projects/roadster/CurrentTune.msq".into(),
         cells: 3,
     }));
@@ -119,7 +119,7 @@ fn a_snapshot_marks_and_clears_its_target() {
     let mut changed = dialog();
     changed.changed = 3;
 
-    status.apply(Update::Dialog {
+    status.fold_update(Update::Dialog {
         dialog: changed,
         edited: true,
     });
@@ -127,13 +127,13 @@ fn a_snapshot_marks_and_clears_its_target() {
 
     // Reading the same target again with no changes clears its mark: the
     // file baseline now matches what the definition shows.
-    status.apply(Update::Dialog {
+    status.fold_update(Update::Dialog {
         dialog: dialog(),
         edited: true,
     });
     assert!(!status.dirty.contains("engine"));
 
-    status.apply(Update::Dialog {
+    status.fold_update(Update::Dialog {
         dialog: {
             let mut other = dialog();
             other.id = "startup".to_owned();
@@ -145,7 +145,7 @@ fn a_snapshot_marks_and_clears_its_target() {
     assert_eq!(status.dirty.len(), 1);
 
     // Saving rebases the whole tune, so every mark goes.
-    status.apply(Update::Saved(SaveReport {
+    status.fold_update(Update::Saved(SaveReport {
         path: "/projects/roadster/CurrentTune.msq".into(),
         cells: 4,
     }));
@@ -159,7 +159,7 @@ fn a_load_replaces_any_previous_failure() {
         ..CoreStatus::default()
     };
 
-    status.apply(Update::Loaded(summary()));
+    status.fold_update(Update::Loaded(summary()));
 
     assert!(status.definition.is_some());
     assert_eq!(status.failure, None);
@@ -168,9 +168,9 @@ fn a_load_replaces_any_previous_failure() {
 #[test]
 fn a_project_and_a_definition_are_mutually_exclusive() {
     let mut status = CoreStatus::default();
-    status.apply(Update::Loaded(summary()));
+    status.fold_update(Update::Loaded(summary()));
 
-    status.apply(Update::Opened(Box::new(project())));
+    status.fold_update(Update::Opened(Box::new(project())));
 
     assert!(status.project.is_some());
     assert!(
@@ -183,9 +183,9 @@ fn a_project_and_a_definition_are_mutually_exclusive() {
 #[test]
 fn a_save_is_shown_until_the_next_failure() {
     let mut status = CoreStatus::default();
-    status.apply(Update::Opened(Box::new(project())));
+    status.fold_update(Update::Opened(Box::new(project())));
 
-    status.apply(Update::Saved(SaveReport {
+    status.fold_update(Update::Saved(SaveReport {
         path: std::path::PathBuf::from("/projects/roadster/CurrentTune.msq"),
         cells: 3,
     }));
@@ -193,7 +193,7 @@ fn a_save_is_shown_until_the_next_failure() {
     assert_eq!(status.last_save.as_ref().map(|save| save.cells), Some(3));
     assert_eq!(status.failure, None);
 
-    status.apply(Update::Failed(failure(FailureCode::TuneSaveFailed)));
+    status.fold_update(Update::Failed(failure(FailureCode::TuneSaveFailed)));
 
     assert_eq!(
         status.failure.as_ref().map(|failure| failure.code),
@@ -204,9 +204,9 @@ fn a_save_is_shown_until_the_next_failure() {
 #[test]
 fn a_failure_keeps_the_project_that_is_still_open() {
     let mut status = CoreStatus::default();
-    status.apply(Update::Opened(Box::new(project())));
+    status.fold_update(Update::Opened(Box::new(project())));
 
-    status.apply(Update::Failed(failure(FailureCode::ProjectRejected)));
+    status.fold_update(Update::Failed(failure(FailureCode::ProjectRejected)));
 
     assert!(status.project.is_some(), "the old project is still owned");
     assert_eq!(
@@ -240,7 +240,7 @@ fn a_connection_replaces_the_previous_one_and_clears_a_loss() {
         ..CoreStatus::default()
     };
 
-    status.apply(Update::Connected(connection()));
+    status.fold_update(Update::Connected(connection()));
 
     assert!(status.connection.is_some());
     assert_eq!(status.link_lost, None);
@@ -250,10 +250,10 @@ fn a_connection_replaces_the_previous_one_and_clears_a_loss() {
 #[test]
 fn a_lost_link_keeps_the_summary_but_stops_polling() {
     let mut status = CoreStatus::default();
-    status.apply(Update::Connected(connection()));
-    status.apply(Update::Realtime(true));
+    status.fold_update(Update::Connected(connection()));
+    status.fold_update(Update::Realtime(true));
 
-    status.apply(Update::LinkLost("unplugged".to_owned()));
+    status.fold_update(Update::LinkLost("unplugged".to_owned()));
 
     assert!(status.connection.is_some(), "the session is still known");
     assert_eq!(status.link_lost.as_deref(), Some("unplugged"));
@@ -263,9 +263,9 @@ fn a_lost_link_keeps_the_summary_but_stops_polling() {
 #[test]
 fn a_page_read_moves_the_tune_revision_but_a_disconnect_keeps_the_read() {
     let mut status = CoreStatus::default();
-    status.apply(Update::Connected(connection()));
+    status.fold_update(Update::Connected(connection()));
 
-    status.apply(Update::PagesRead(ReadReport {
+    status.fold_update(Update::PagesRead(ReadReport {
         pages: 15,
         bytes: 3408,
         constants: 817,
@@ -276,7 +276,7 @@ fn a_page_read_moves_the_tune_revision_but_a_disconnect_keeps_the_read() {
     assert_eq!(status.tune_revision, 1);
     assert_eq!(status.pages_read.as_ref().map(|read| read.pages), Some(15));
 
-    status.apply(Update::Disconnected);
+    status.fold_update(Update::Disconnected);
     assert!(status.connection.is_none());
     assert!(status.pages_read.is_some(), "the read still happened");
 }
@@ -285,10 +285,10 @@ fn a_page_read_moves_the_tune_revision_but_a_disconnect_keeps_the_read() {
 fn a_failed_write_halts_the_path_until_it_is_acknowledged() {
     let mut status = CoreStatus::default();
 
-    status.apply(Update::Failed(failure(FailureCode::WriteFailed)));
+    status.fold_update(Update::Failed(failure(FailureCode::WriteFailed)));
     assert!(status.write_halted.is_some());
 
-    status.apply(Update::Acknowledged);
+    status.fold_update(Update::Acknowledged);
     assert!(status.write_halted.is_none());
 }
 
@@ -297,7 +297,7 @@ fn the_write_switch_is_tracked_independently_of_the_connection() {
     let mut status = CoreStatus::default();
     assert!(!status.writes_enabled);
 
-    status.apply(Update::WriteAccess {
+    status.fold_update(Update::WriteAccess {
         enabled: true,
         connection: None,
     });
@@ -308,12 +308,12 @@ fn the_write_switch_is_tracked_independently_of_the_connection() {
 #[test]
 fn unloading_keeps_the_write_switch() {
     let mut status = CoreStatus::default();
-    status.apply(Update::WriteAccess {
+    status.fold_update(Update::WriteAccess {
         enabled: true,
         connection: None,
     });
 
-    status.apply(Update::Unloaded);
+    status.fold_update(Update::Unloaded);
 
     assert!(
         status.writes_enabled,
@@ -325,7 +325,7 @@ fn unloading_keeps_the_write_switch() {
 fn a_bad_import_is_not_halted() {
     let mut status = CoreStatus::default();
 
-    status.apply(Update::Failed(failure(FailureCode::ImportRejected)));
+    status.fold_update(Update::Failed(failure(FailureCode::ImportRejected)));
 
     assert!(status.write_halted.is_none());
 }
@@ -382,10 +382,10 @@ fn unloading_drops_the_project_but_keeps_machine_state() {
         port_order: vec!["/dev/cu.usbmodem".to_owned()],
         ..CoreStatus::default()
     };
-    status.apply(Update::Opened(Box::new(project())));
-    status.apply(Update::Failed(failure(FailureCode::ProjectRejected)));
+    status.fold_update(Update::Opened(Box::new(project())));
+    status.fold_update(Update::Failed(failure(FailureCode::ProjectRejected)));
 
-    status.apply(Update::Unloaded);
+    status.fold_update(Update::Unloaded);
 
     assert!(status.project.is_none());
     assert!(status.definition.is_none());
@@ -454,7 +454,7 @@ fn opening_marks_the_folder_pending_until_its_own_answer_arrives() {
         Some(7)
     );
 
-    status.apply(Update::Opened(Box::new(project())));
+    status.fold_update(Update::Opened(Box::new(project())));
     assert!(
         status.finish_pending_project_at(Some(7)),
         "the request's own answer ends the loading state"
@@ -503,10 +503,10 @@ fn a_refused_command_cancels_the_loading_state() {
 #[test]
 fn a_failed_open_clears_the_loading_state_but_keeps_the_old_project() {
     let mut status = CoreStatus::default();
-    status.apply(Update::Opened(Box::new(project())));
+    status.fold_update(Update::Opened(Box::new(project())));
     status.begin_pending_project(Path::new("/projects/other"));
     status.pending_project.as_mut().unwrap().op = Some(9);
-    status.apply(Update::Failed(failure(FailureCode::ProjectRejected)));
+    status.fold_update(Update::Failed(failure(FailureCode::ProjectRejected)));
 
     assert!(status.finish_pending_project_at(Some(9)));
     assert!(status.pending_project.is_none());

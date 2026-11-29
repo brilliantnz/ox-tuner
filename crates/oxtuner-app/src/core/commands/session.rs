@@ -3,34 +3,12 @@
 use gpui_kit::App;
 use oxtuner_core::{FailureCode, LinkMode, PortChoice};
 
-use super::{handle_or_report, report_failure, send};
+use super::{core_handle_or_report_failure, report_failure, send};
 use crate::core::CoreService;
 
 /// Starts a connection to the simulator with the default configuration.
 pub(crate) fn connect_to_simulator(cx: &mut App) {
-    connect(crate::link::simulator(), None, cx);
-}
-
-/// Asks for the port list, then opens the connect dialog.
-///
-/// The dialog renders the core's pushed list; the request only hurries the
-/// first snapshot along when the core has not sampled yet.
-pub(crate) fn request_connect(cx: &mut App) {
-    // The first sample publishes even when it finds no ports, so a missing
-    // snapshot really does mean "not sampled yet": ask once, and the answer
-    // fills the dialog.
-    if crate::core::ports(cx).is_none() {
-        refresh_ports(cx);
-    }
-    cx.defer(|cx| {
-        if let Some(window) = crate::app::window::main(cx) {
-            window
-                .update(cx, |_, window, cx| {
-                    crate::layout::connect_dialog::show(window, cx);
-                })
-                .ok();
-        }
-    });
+    connect(crate::connection::simulator(), None, cx);
 }
 
 /// Asks the core for a fresh port snapshot without touching any dialog.
@@ -39,7 +17,7 @@ pub(crate) fn request_connect(cx: &mut App) {
 /// on-demand resync for the Refresh button and for checks right before a scan
 /// that must not miss a freshly plugged device.
 pub(crate) fn refresh_ports(cx: &mut App) {
-    let Some(handle) = handle_or_report(cx, FailureCode::ConnectFailed) else {
+    let Some(handle) = core_handle_or_report_failure(cx, FailureCode::ConnectFailed) else {
         return;
     };
     if let Err(error) = handle.list_ports() {
@@ -50,7 +28,7 @@ pub(crate) fn refresh_ports(cx: &mut App) {
 
 /// Reads a port's signature without opening a session.
 pub(crate) fn test_connection(port: PortChoice, framing: Option<LinkMode>, cx: &mut App) {
-    let Some(handle) = handle_or_report(cx, FailureCode::TestFailed) else {
+    let Some(handle) = core_handle_or_report_failure(cx, FailureCode::TestFailed) else {
         return;
     };
     let testing = match &port {
@@ -73,7 +51,7 @@ pub(crate) fn test_connection(port: PortChoice, framing: Option<LinkMode>, cx: &
 
 /// Opens a connection.
 pub(crate) fn connect(port: PortChoice, framing: Option<LinkMode>, cx: &mut App) {
-    let Some(handle) = handle_or_report(cx, FailureCode::ConnectFailed) else {
+    let Some(handle) = core_handle_or_report_failure(cx, FailureCode::ConnectFailed) else {
         return;
     };
     cx.global_mut::<CoreService>().status.pending_connect = Some(port.clone());

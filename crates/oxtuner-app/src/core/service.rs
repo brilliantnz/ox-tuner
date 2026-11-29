@@ -1,7 +1,6 @@
 //! The process-wide core handle and the tasks that carry its events.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{App, Global};
@@ -35,7 +34,6 @@ pub(crate) struct CoreService {
     /// The live session log counters.
     log_status: LogStatus,
     /// The tune path waiting for the user's import consent (S9).
-    pub(super) pending_import: Option<PathBuf>,
     /// `--sim`: connect to the simulator as soon as a definition is loaded.
     pub(super) auto_sim: bool,
 }
@@ -43,20 +41,15 @@ pub(crate) struct CoreService {
 impl Global for CoreService {}
 
 impl CoreService {
-    /// The status to render. Callers run after [`start`], which installs the
+    /// The status to render. Callers run after [`crate::core::start`], which installs the
     /// global before the first window is created.
     pub(crate) fn status(cx: &App) -> &CoreStatus {
         &cx.global::<Self>().status
     }
 
-    /// The status for the command and event layers to update.
-    pub(crate) fn status_mut(cx: &mut App) -> &mut CoreStatus {
-        &mut cx.global_mut::<Self>().status
-    }
-
     /// A handle for sending commands, or `None` when the core failed to start.
     ///
-    /// The app keeps running without a core (see [`start`]); a command sent
+    /// The app keeps running without a core (see [`crate::core::start`]); a command sent
     /// then must report that, not panic.
     pub(crate) fn handle(cx: &App) -> Option<CoreHandle> {
         cx.global::<Self>().handle.clone()
@@ -154,7 +147,6 @@ impl CoreService {
             latest: LatestFrame::default(),
             history: ChartHistory::default(),
             log_status: LogStatus::new(),
-            pending_import: None,
             auto_sim: false,
         });
     }
@@ -164,7 +156,7 @@ impl CoreService {
     /// A test that drives a command through the real sender needs the handle
     /// and nothing else. The event stream is dropped, so whatever the core
     /// answers is discarded; the test calls the handlers directly instead. The
-    /// pumps [`start`] spawns cannot run here: the core thread wakes a
+    /// pumps [`crate::core::start`] spawns cannot run here: the core thread wakes a
     /// foreground task from a thread the headless test scheduler does not own,
     /// and it refuses to continue. The core runs on the default config, with no
     /// journal or definition cache and writes off. The caller keeps the
@@ -179,7 +171,6 @@ impl CoreService {
             latest: parts.latest,
             history: parts.history,
             log_status: parts.log,
-            pending_import: None,
             auto_sim: false,
         });
 
@@ -193,7 +184,7 @@ impl CoreService {
 /// core is a status to render, not a reason to panic. When the core does not
 /// start, its handle is `None` and every command reports a failure.
 pub fn start(cx: &mut App, auto_sim: bool) {
-    let writes_enabled = crate::settings::preferences::AppSettings::writes_enabled(cx);
+    let writes_enabled = crate::settings::preferences::AppSettings::writes_are_enabled(cx);
     let (journal_dir, definition_cache_dir) = {
         let paths = AppPaths::get(cx);
         (
@@ -227,7 +218,6 @@ pub fn start(cx: &mut App, auto_sim: bool) {
                 latest,
                 history,
                 log_status: log,
-                pending_import: None,
                 auto_sim,
             },
             Some((events, frames)),
@@ -244,7 +234,6 @@ pub fn start(cx: &mut App, auto_sim: bool) {
                     latest: LatestFrame::default(),
                     history: ChartHistory::default(),
                     log_status: LogStatus::new(),
-                    pending_import: None,
                     auto_sim,
                 },
                 None,
@@ -265,7 +254,7 @@ fn spawn_event_pump(events: EventStream, frames: FrameWatch, cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Some(event) = events.recv().await {
             let stopped = matches!(event, Event::Stopped);
-            cx.update(|cx| event::apply(event, cx));
+            cx.update(|cx| event::fold_event_into_status(event, cx));
             if stopped {
                 break;
             }

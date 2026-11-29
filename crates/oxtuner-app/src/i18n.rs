@@ -170,7 +170,7 @@ mod tests {
     /// literal (this function's own `"t!("`), and the argument must be a string
     /// literal — `t!(self.label)` passes a key from the shortcut table.
     fn used_keys() -> BTreeSet<String> {
-        let mut keys: BTreeSet<String> = crate::app::shortcuts::SHORTCUTS
+        let mut keys: BTreeSet<String> = crate::app::bindings::SHORTCUTS
             .iter()
             .map(|shortcut| shortcut.label.to_owned())
             .collect();

@@ -29,7 +29,7 @@ repository = "https://github.com/brilliantnz/ox-tuner"
 # features says so locally; the version lives here, once.
 criterion = "0.8.2"
 crossfire = "3.1.23"
-gpui-kit = "=0.11.0"
+gpui-kit = { version = "=0.11.0", features = ["gpui-fast"] }
 postcard = "1.2.0"
 proptest = "1.12.0"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -108,9 +108,6 @@ module_name_repetitions = "allow"
 must_use_candidate = "allow"
 module_inception = "allow"
 enum_glob_use = "allow"
-# Temporary: oxtuner-app still uses the pre-1.100 spelling on
-# refactor/app-domain-structure. Remove this when that branch is merged.
-map_unwrap_or = "allow"
 
 # Criterion keeps its own profiles in `target/criterion`; unwinding debug info
 # in the bench profile is what lets `samply` / `instruments` resolve symbols
@@ -124,6 +121,12 @@ debug = true
 gpui-pre = { opt-level = 3 }
 gpui-pre-macros = { opt-level = 3 }
 gpui-pre-platform = { opt-level = 3 }
+gpui-fast = { opt-level = 3 }
+gpui-fast-platform = { opt-level = 3 }
+gpui-fast-apple = { opt-level = 3 }
+gpui-fast-macos = { opt-level = 3 }
+gpui-fast-linux = { opt-level = 3 }
+gpui-fast-windows = { opt-level = 3 }
 gpui-kit = { opt-level = 3 }
 gpui-kit-assets = { opt-level = 3 }
 gpui-component = { opt-level = 3 }

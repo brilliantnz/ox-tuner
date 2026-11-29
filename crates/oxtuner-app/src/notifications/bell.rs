@@ -69,7 +69,6 @@ impl RenderOnce for NotificationBell {
                 v_flex()
                     .w(px(450.))
                     .child(header(cx, empty, &popover))
-                    // .when(empty, |this| this.child(empty_state(cx)))
                     .when(!empty, |this| {
                         this.child(
                             div()
@@ -184,35 +183,6 @@ fn header(cx: &App, empty: bool, popover: &WeakEntity<PopoverState>) -> impl Int
                 ),
         )
 }
-
-// fn empty_state(cx: &App) -> impl IntoElement {
-//     let muted = cx.theme().muted_foreground;
-
-//     v_flex()
-//         .w_full()
-//         .items_center()
-//         .justify_center()
-//         .gap_2()
-//         .py_8()
-//         .text_center()
-//         .child(
-//             Icon::new(IconName::BellOff)
-//                 .with_size(px(28.))
-//                 .text_color(muted),
-//         )
-//         .child(
-//             div()
-//                 .text_sm()
-//                 .font_weight(FontWeight::MEDIUM)
-//                 .child(t!("app.notifications.empty")),
-//         )
-//         .child(
-//             div()
-//                 .text_xs()
-//                 .text_color(muted)
-//                 .child(t!("app.notifications.empty_hint")),
-//         )
-// }
 
 fn row(
     record: &NotificationRecord,

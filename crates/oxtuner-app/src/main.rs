@@ -13,10 +13,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use oxtuner_app::{
-    app, core, init, layout,
+    app, core, init,
     platform::{logging, paths::AppPaths},
     project,
     settings::preferences::AppSettings,
+    shell,
     state::session::AppState,
     theme,
 };
@@ -92,7 +93,7 @@ fn main() {
 
         init(cx);
 
-        // Globals must exist before the first render: the main layout and the
+        // Globals must exist before the first render: the main shell view and the
         // settings window both read them.
         cx.set_global(settings);
         cx.set_global(session);
@@ -121,7 +122,7 @@ fn main() {
         // reopened. It reads on the core thread; the window opens meanwhile.
         project::reopen_last(cx);
 
-        layout::open_main_window(cx);
+        shell::open_main_window(cx);
 
         cx.activate(true);
     });

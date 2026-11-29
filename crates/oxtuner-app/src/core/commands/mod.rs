@@ -10,15 +10,15 @@ mod tune;
 pub(crate) use edits::{edit_axis, edit_scalar, edit_table, read_dialog, read_table};
 pub(crate) use log::{start_log, stop_log};
 pub(crate) use project::{
-    choose_definition, close_project, create_project, create_project_from_ecu, inspect_definition,
-    open_project, refresh_project_availability, save_project_layout, save_tune,
+    close_project, create_project, create_project_from_ecu, inspect_definition, open_project,
+    refresh_project_availability, save_project_layout, save_tune,
 };
 pub(crate) use session::{
-    adopt_ecu_tune, connect, connect_to_simulator, disconnect, read_all, refresh_ports,
-    request_connect, save_trace, start_realtime, test_connection,
+    adopt_ecu_tune, connect, connect_to_simulator, disconnect, read_all, refresh_ports, save_trace,
+    start_realtime, test_connection,
 };
 pub(crate) use transfer::{
-    choose_import, import_tune_with_consent, list_snapshots, read_journal, restore_snapshot,
+    import_tune, import_tune_with_consent, list_snapshots, read_journal, restore_snapshot,
 };
 pub(crate) use tune::{
     acknowledge_write_failure, burn_to_flash, refresh_tune_status, resolve_conflicts,
@@ -33,7 +33,7 @@ use oxtuner_core::{CoreHandle, Failure, FailureCode};
 use super::service::CoreService;
 
 /// The core handle, or a recorded failure when the core never started.
-fn handle_or_report(cx: &mut App, code: FailureCode) -> Option<CoreHandle> {
+pub(crate) fn core_handle_or_report_failure(cx: &mut App, code: FailureCode) -> Option<CoreHandle> {
     if let Some(handle) = CoreService::handle(cx) {
         Some(handle)
     } else {
@@ -54,7 +54,7 @@ pub(super) fn send<T>(
     command: &'static str,
     send: impl FnOnce(CoreHandle) -> Result<T, oxtuner_core::CoreError>,
 ) -> Option<T> {
-    let handle = handle_or_report(cx, code)?;
+    let handle = core_handle_or_report_failure(cx, code)?;
 
     match send(handle) {
         Ok(value) => Some(value),
@@ -68,7 +68,7 @@ pub(super) fn send<T>(
 
 /// Shows a failure that never reached the core.
 ///
-/// The global is installed by [`start`] before the first window exists, so this
+/// The global is installed by [`crate::core::start`] before the first window exists, so this
 /// normally has somewhere to put the message; the guard is for the boot order,
 /// where a failure can only be logged.
 pub(crate) fn report_failure(cx: &mut App, code: FailureCode, message: String) {

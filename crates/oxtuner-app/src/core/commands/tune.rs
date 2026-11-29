@@ -3,7 +3,7 @@
 use gpui_kit::App;
 use oxtuner_core::{FailureCode, OpId};
 
-use super::{handle_or_report, send};
+use super::{core_handle_or_report_failure, send};
 use crate::core::ResolveChain;
 use crate::settings::preferences::AppSettings;
 
@@ -117,7 +117,7 @@ pub(crate) fn acknowledge_write_failure(cx: &mut App) {
 
 /// Refreshes the derived tune status (unsaved, not sent, not burned).
 pub(crate) fn refresh_tune_status(cx: &mut App) {
-    let Some(handle) = handle_or_report(cx, FailureCode::NothingToSave) else {
+    let Some(handle) = core_handle_or_report_failure(cx, FailureCode::NothingToSave) else {
         return;
     };
     if let Err(error) = handle.refresh_tune_status() {
