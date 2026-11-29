@@ -2,12 +2,10 @@
 
 use std::path::Path;
 
-use gpui_kit::{App, PathPromptOptions};
+use gpui_kit::App;
 use oxtuner_core::{CoreError, CoreHandle, FailureCode};
-use rust_i18n::t;
 
-use super::{handle_or_report, report_failure, send};
-use crate::core::CoreService;
+use super::{core_handle_or_report_failure, report_failure, send};
 
 /// Asks the core to import a `.msq` whose signature matches the open definition.
 pub(crate) fn import_tune(path: &Path, cx: &mut App) {
@@ -25,13 +23,13 @@ fn send_import<T>(
     path: &Path,
     send: impl FnOnce(CoreHandle) -> Result<T, CoreError>,
 ) {
-    let Some(handle) = handle_or_report(cx, FailureCode::ImportRejected) else {
+    let Some(handle) = core_handle_or_report_failure(cx, FailureCode::ImportRejected) else {
         return;
     };
-    cx.global_mut::<CoreService>().pending_import = Some(path.to_owned());
+    crate::write_safety::review::set_pending_import(cx, Some(path.to_owned()));
     if let Err(error) = send(handle) {
         tracing::warn!(%error, path = %path.display(), "the core refused the import");
-        cx.global_mut::<CoreService>().pending_import = None;
+        crate::write_safety::review::set_pending_import(cx, None);
         report_failure(cx, FailureCode::ImportRejected, error.to_string());
     }
 }
@@ -61,36 +59,4 @@ pub(crate) fn read_journal(cx: &mut App) {
     send(cx, FailureCode::JournalFailed, "read-journal", |handle| {
         handle.read_journal()
     });
-}
-
-/// Asks the OS for a `.msq` and imports it.
-pub(crate) fn choose_import(cx: &mut App) {
-    let receiver = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: Some(t!("app.import.title").to_string().into()),
-    });
-
-    cx.spawn(async move |cx| match receiver.await {
-        Ok(Ok(Some(paths))) => {
-            if let Some(path) = paths.into_iter().next() {
-                cx.update(|cx| import_tune(&path, cx));
-            }
-        }
-        Ok(Ok(None)) => {}
-        Ok(Err(error)) => {
-            tracing::warn!(%error, "the import picker failed");
-            cx.update(|cx| {
-                report_failure(cx, FailureCode::PickerFailed, error.to_string());
-            });
-        }
-        Err(error) => {
-            tracing::warn!(%error, "the import picker channel closed");
-            cx.update(|cx| {
-                report_failure(cx, FailureCode::PickerFailed, error.to_string());
-            });
-        }
-    })
-    .detach();
 }

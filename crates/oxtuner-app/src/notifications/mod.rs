@@ -31,19 +31,19 @@ use crate::i18n::t;
 
 /// The session notification inbox.
 #[derive(Debug, Default)]
-pub(crate) struct Notifications {
+pub(crate) struct NotificationCenter {
     store: NotificationStore,
     /// The notification center is open, so new records belong in the list and
     /// must not raise a toast behind the popover.
     inbox_open: bool,
 }
 
-impl Global for Notifications {}
+impl Global for NotificationCenter {}
 
 /// Installs the inbox and places gpui-kit toasts above the status bar.
 pub(crate) fn init(cx: &mut App) {
-    if cx.try_global::<Notifications>().is_none() {
-        cx.set_global(Notifications::default());
+    if cx.try_global::<NotificationCenter>().is_none() {
+        cx.set_global(NotificationCenter::default());
     }
 
     Theme::update(cx, |theme| {
@@ -55,12 +55,16 @@ pub(crate) fn init(cx: &mut App) {
 
 /// Every record, newest first.
 pub(crate) fn records(cx: &App) -> Vec<NotificationRecord> {
-    cx.global::<Notifications>().store.iter().cloned().collect()
+    cx.global::<NotificationCenter>()
+        .store
+        .iter()
+        .cloned()
+        .collect()
 }
 
 /// How many records the user has not clicked.
 pub(crate) fn unread(cx: &App) -> usize {
-    cx.global::<Notifications>().store.unread()
+    cx.global::<NotificationCenter>().store.unread()
 }
 
 /// Reports that the settings document could not be written.
@@ -85,8 +89,8 @@ pub(crate) fn settings_save_failed(cx: &mut App) {
 /// keeps the record id, so pushing it again replaces the visible toast instead
 /// of stacking a second one.
 pub(crate) fn publish(draft: NotificationDraft, cx: &mut App) {
-    let record = cx.global_mut::<Notifications>().store.push(draft);
-    let inbox_open = cx.global::<Notifications>().inbox_open;
+    let record = cx.global_mut::<NotificationCenter>().store.push(draft);
+    let inbox_open = cx.global::<NotificationCenter>().inbox_open;
 
     if !inbox_open && let Some(window) = app::window::main(cx) {
         let notification = toast(&record);
@@ -117,7 +121,7 @@ pub(crate) fn publish_event(
 /// record changes, so opening the popover cannot clear the badge by accident.
 pub(crate) fn activate(id: u64, window: &mut Window, cx: &mut App) {
     let action = {
-        let store = &mut cx.global_mut::<Notifications>().store;
+        let store = &mut cx.global_mut::<NotificationCenter>().store;
         store.mark_read(id);
 
         store
@@ -135,10 +139,10 @@ pub(crate) fn activate(id: u64, window: &mut Window, cx: &mut App) {
 
 /// Removes one record and its toast.
 pub(crate) fn dismiss(id: u64, window: &mut Window, cx: &mut App) {
-    let changed = cx.global_mut::<Notifications>().store.dismiss(id);
+    let changed = cx.global_mut::<NotificationCenter>().store.dismiss(id);
 
     if changed {
-        window.remove_notification1::<Notifications>(id, cx);
+        window.remove_notification1::<NotificationCenter>(id, cx);
         app::window::notify_main(cx);
     }
 }
@@ -146,17 +150,17 @@ pub(crate) fn dismiss(id: u64, window: &mut Window, cx: &mut App) {
 /// Removes every record and every toast.
 pub(crate) fn clear(window: &mut Window, cx: &mut App) {
     let ids: Vec<u64> = cx
-        .global::<Notifications>()
+        .global::<NotificationCenter>()
         .store
         .iter()
         .map(NotificationRecord::id)
         .collect();
 
-    let changed = cx.global_mut::<Notifications>().store.clear();
+    let changed = cx.global_mut::<NotificationCenter>().store.clear();
 
     if changed {
         for id in ids {
-            window.remove_notification1::<Notifications>(id, cx);
+            window.remove_notification1::<NotificationCenter>(id, cx);
         }
 
         app::window::notify_main(cx);
@@ -169,14 +173,14 @@ pub(crate) fn clear(window: &mut Window, cx: &mut App) {
 /// cannot keep taking pointer hover through the overlay.
 pub(crate) fn hide_toasts(window: &mut Window, cx: &mut App) {
     let ids: Vec<u64> = cx
-        .global::<Notifications>()
+        .global::<NotificationCenter>()
         .store
         .iter()
         .map(NotificationRecord::id)
         .collect();
 
     for id in ids {
-        window.remove_notification1::<Notifications>(id, cx);
+        window.remove_notification1::<NotificationCenter>(id, cx);
     }
 }
 
@@ -186,7 +190,7 @@ pub(crate) fn hide_toasts(window: &mut Window, cx: &mut App) {
 /// join the list. A toast behind the popover would otherwise take hover
 /// through the overlay.
 pub(crate) fn set_inbox_open(open: bool, window: &mut Window, cx: &mut App) {
-    cx.global_mut::<Notifications>().inbox_open = open;
+    cx.global_mut::<NotificationCenter>().inbox_open = open;
 
     if open {
         hide_toasts(window, cx);
@@ -197,7 +201,7 @@ pub(crate) fn set_inbox_open(open: bool, window: &mut Window, cx: &mut App) {
 pub(crate) fn run_action(action: NotificationAction, window: &mut Window, cx: &mut App) {
     match action {
         NotificationAction::OpenDiagnostics { filter } => {
-            crate::layout::show_diagnostics(window, cx, filter);
+            crate::shell::show_diagnostics(window, cx, filter);
         }
     }
 }
@@ -225,7 +229,7 @@ pub(crate) fn time_label(created: Instant) -> SharedString {
 /// The icon a record's severity uses. A read record is dimmed.
 pub(crate) fn severity_icon(record: &NotificationRecord, cx: &App) -> Icon {
     let theme = cx.theme();
-    let color = if record.read() {
+    let color = if record.is_read() {
         theme.muted_foreground
     } else {
         match record.severity() {
@@ -250,7 +254,7 @@ fn toast(record: &NotificationRecord) -> Notification {
     let content_record = record.clone();
 
     Notification::new()
-        .id1::<Notifications>(id)
+        .id1::<NotificationCenter>(id)
         .placement(Anchor::BottomRight)
         .on_click(move |_, window, cx| activate(id, window, cx))
         .content(move |_, _window, cx| toast::content(&content_record, cx))

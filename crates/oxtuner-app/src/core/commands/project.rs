@@ -3,11 +3,10 @@
 use std::path::Path;
 use std::time::Duration;
 
-use gpui_kit::{App, PathPromptOptions};
+use gpui_kit::App;
 use oxtuner_core::{CreateRequest, FailureCode};
-use rust_i18n::t;
 
-use super::{handle_or_report, report_failure, send};
+use super::{core_handle_or_report_failure, report_failure, send};
 use crate::core::CoreService;
 
 /// How long the opening splash waits for the core's answer.
@@ -24,7 +23,7 @@ const PROJECT_OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 /// next frame, and cleared on every outcome — including a queue that refuses
 /// the command, which produces no event at all.
 pub(crate) fn open_project(path: &Path, cx: &mut App) {
-    let Some(handle) = handle_or_report(cx, FailureCode::ProjectRejected) else {
+    let Some(handle) = core_handle_or_report_failure(cx, FailureCode::ProjectRejected) else {
         return;
     };
 
@@ -50,7 +49,7 @@ pub(crate) fn open_project(path: &Path, cx: &mut App) {
 /// is `DefinitionInspected` or `Failed`, and the configuration step renders the
 /// setting groups it carries.
 pub(crate) fn inspect_definition(path: &Path, cx: &mut App) {
-    let Some(handle) = handle_or_report(cx, FailureCode::DefinitionRejected) else {
+    let Some(handle) = core_handle_or_report_failure(cx, FailureCode::DefinitionRejected) else {
         return;
     };
 
@@ -85,7 +84,7 @@ pub(crate) fn create_project_from_ecu(
 
 /// Sends a create, from the definition's defaults or from a controller read.
 fn create(request: CreateRequest, from_ecu: Option<(String, u32)>, cx: &mut App) {
-    let Some(handle) = handle_or_report(cx, FailureCode::ProjectRejected) else {
+    let Some(handle) = core_handle_or_report_failure(cx, FailureCode::ProjectRejected) else {
         return;
     };
 
@@ -203,67 +202,4 @@ pub(crate) fn close_project(cx: &mut App) {
         "close-project",
         |handle| handle.unload_definition(),
     );
-}
-/// Asks the OS for an ECU definition file, reads it, and hands it to the core.
-pub(crate) fn choose_definition(cx: &mut App) {
-    let receiver = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: Some(t!("app.menu.open_definition").to_string().into()),
-    });
-
-    cx.spawn(async move |cx| match receiver.await {
-        Ok(Ok(Some(paths))) => {
-            if let Some(path) = paths.into_iter().next() {
-                cx.update(|cx| load(path, cx));
-            }
-        }
-        Ok(Ok(None)) => {}
-        Ok(Err(error)) => {
-            tracing::warn!(%error, "the definition picker failed");
-            cx.update(|cx| {
-                report_failure(cx, FailureCode::PickerFailed, error.to_string());
-            });
-        }
-        Err(error) => {
-            tracing::warn!(%error, "the definition picker channel closed");
-            cx.update(|cx| {
-                report_failure(cx, FailureCode::PickerFailed, error.to_string());
-            });
-        }
-    })
-    .detach();
-}
-
-/// Reads `path` and loads it in the core.
-///
-/// The read happens here, on the UI thread, because it is user-initiated and one
-/// shot; the parsing it feeds is already off this thread.
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "the file dialog hands the chosen path over to this one-shot load"
-)]
-fn load(path: std::path::PathBuf, cx: &mut App) {
-    let label = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .map_or_else(|| path.display().to_string(), str::to_owned);
-
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            tracing::warn!(%error, path = %path.display(), "could not read the definition");
-            report_failure(cx, FailureCode::DefinitionRejected, error.to_string());
-            return;
-        }
-    };
-
-    let Some(handle) = handle_or_report(cx, FailureCode::DefinitionRejected) else {
-        return;
-    };
-    if let Err(error) = handle.load_definition(label, bytes) {
-        tracing::warn!(%error, "the core refused the definition");
-        report_failure(cx, FailureCode::DefinitionRejected, error.to_string());
-    }
 }

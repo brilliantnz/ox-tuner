@@ -113,7 +113,7 @@ pub(crate) struct NotificationRecord {
     title: String,
     body: String,
     created: Instant,
-    read: bool,
+    is_read: bool,
     action: Option<NotificationAction>,
     count: u32,
 }
@@ -145,8 +145,8 @@ impl NotificationRecord {
     }
 
     /// Whether the user has clicked the record.
-    pub(crate) fn read(&self) -> bool {
-        self.read
+    pub(crate) fn is_read(&self) -> bool {
+        self.is_read
     }
 
     /// How many outcomes this record represents.
@@ -182,7 +182,7 @@ impl NotificationStore {
             title: draft.title,
             body: draft.body,
             created: Instant::now(),
-            read: false,
+            is_read: false,
             action: draft.action,
             count: 1,
         };
@@ -212,7 +212,7 @@ impl NotificationStore {
 
     /// How many records the user has not clicked.
     pub(crate) fn unread(&self) -> usize {
-        self.records.iter().filter(|record| !record.read).count()
+        self.records.iter().filter(|record| !record.is_read).count()
     }
 
     /// Marks one record read. Returns whether anything changed.
@@ -221,11 +221,11 @@ impl NotificationStore {
             return false;
         };
 
-        if record.read {
+        if record.is_read {
             return false;
         }
 
-        record.read = true;
+        record.is_read = true;
         true
     }
 
@@ -252,7 +252,7 @@ impl NotificationStore {
     /// Keeps the inbox bounded, dropping read records before unread ones.
     fn drop_older_than_limit(&mut self) {
         while self.records.len() > LIMIT {
-            let oldest_read = self.records.iter().rposition(|record| record.read);
+            let oldest_read = self.records.iter().rposition(|record| record.is_read);
             match oldest_read {
                 Some(index) => {
                     self.records.remove(index);
@@ -326,7 +326,7 @@ mod tests {
         let second = store.push(draft("second"));
 
         assert!(store.mark_read(first.id()));
-        assert!(!first.read(), "the returned record is a snapshot");
+        assert!(!first.is_read(), "the returned record is a snapshot");
         assert!(
             !store.mark_read(first.id()),
             "a second click changes nothing"
@@ -334,7 +334,7 @@ mod tests {
 
         let read: Vec<(u64, bool)> = store
             .iter()
-            .map(|record| (record.id(), record.read()))
+            .map(|record| (record.id(), record.is_read()))
             .collect();
         assert!(read.contains(&(first.id(), true)));
         assert!(read.contains(&(second.id(), false)));
@@ -404,7 +404,7 @@ mod tests {
             created: Instant::now()
                 .checked_sub(Duration::from_secs(65))
                 .expect("the process has been running for a minute"),
-            read: false,
+            is_read: false,
             action: None,
             count: 1,
         };

@@ -17,7 +17,7 @@ use oxtuner_ui::chart::{ChartConfig, ChartState, ChartStyle};
 use crate::core::{self, CoreService};
 use crate::i18n::t;
 
-mod channels;
+mod channel_picker;
 
 /// The chart windows offered in the toolbar: seconds, label and stable id.
 const WINDOW_CHOICES: [(f64, &str, &str); 3] = [
@@ -52,11 +52,11 @@ fn chart_style(theme: &gpui_kit::component::Theme) -> ChartStyle {
 }
 
 /// The live-chart workspace.
-pub(crate) struct RealtimeView {
+pub(crate) struct RealtimeChartView {
     chart: Entity<ChartState>,
 }
 
-impl RealtimeView {
+impl RealtimeChartView {
     /// Builds the chart over the core's shared history. One instance for the
     /// lifetime of the window keeps pause, legend and window selection across
     /// workspace switches.
@@ -74,9 +74,9 @@ impl RealtimeView {
     /// The realtime toolbar: window buttons, channel picker and recording.
     fn render_toolbar(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let status = CoreService::status(cx);
-        let log = CoreService::log(cx);
+        let log_snapshot = CoreService::log(cx);
         let connected = status.connection.is_some();
-        let recording = log.running;
+        let recording = log_snapshot.running;
         let muted = cx.theme().muted_foreground;
         let danger = cx.theme().danger;
         let log_label = if recording {
@@ -123,7 +123,7 @@ impl RealtimeView {
                     .small()
                     .ghost()
                     .on_click(cx.listener(|this, _, window, cx| {
-                        channels::show(window, cx, this.chart.clone());
+                        channel_picker::show(window, cx, this.chart.clone());
                     })),
             )
             .child(
@@ -147,33 +147,31 @@ impl RealtimeView {
                 v_flex()
                     .items_end()
                     .gap_0p5()
-                    .when_some(log.path.clone(), |this, path| {
+                    .when_some(log_snapshot.path.clone(), |this, path| {
                         this.child(div().text_xs().text_color(muted).child(SharedString::from(
                             format!(
                                 "{} · {} frames{}",
                                 path.display(),
-                                log.frames,
-                                if log.dropped > 0 {
-                                    format!(" · {} dropped", log.dropped)
+                                log_snapshot.frames,
+                                if log_snapshot.dropped > 0 {
+                                    format!(" · {} dropped", log_snapshot.dropped)
                                 } else {
                                     String::new()
                                 }
                             ),
                         )))
                     })
-                    .when(log.dropped > 0, |this| {
-                        this.child(
-                            div()
-                                .text_xs()
-                                .text_color(danger)
-                                .child(t!("app.realtime.dropped", count = log.dropped.to_string())),
-                        )
+                    .when(log_snapshot.dropped > 0, |this| {
+                        this.child(div().text_xs().text_color(danger).child(t!(
+                            "app.realtime.dropped",
+                            count = log_snapshot.dropped.to_string()
+                        )))
                     }),
             )
     }
 }
 
-impl Render for RealtimeView {
+impl Render for RealtimeChartView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let style = chart_style(cx.theme());
         self.chart

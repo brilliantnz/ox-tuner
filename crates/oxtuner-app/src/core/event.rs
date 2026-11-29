@@ -11,7 +11,7 @@ use super::commands::{
 };
 use super::firmware;
 use super::service::CoreService;
-use super::status::{DialogOwner, JournalView, ResolveChain, TraceSaved, Update};
+use super::status::{JournalView, ResolveChain, TraceSaved, Update};
 
 /// One second in milliseconds, for the poll interval.
 const MILLIS_PER_SECOND: u32 = 1_000;
@@ -117,7 +117,7 @@ fn log_outcome(event: &Event, op: Option<OpId>) {
     clippy::too_many_lines,
     reason = "one exhaustive match over every core event keeps the status fold in one place"
 )]
-pub(super) fn apply(event: Event, cx: &mut App) {
+pub(super) fn fold_event_into_status(event: Event, cx: &mut App) {
     let event_op = event.op();
     // A rejection answers without an update: the pending project must still
     // end, or the splash survives until the expiry. The reason is kept beside
@@ -342,13 +342,13 @@ pub(super) fn apply(event: Event, cx: &mut App) {
     let conflict_review =
         matches!(&update, Update::PagesRead(report) if !report.conflicts.is_empty());
     if conflict_review {
-        cx.global_mut::<CoreService>().status.review_pending = true;
+        crate::write_safety::review::set_pending(cx, true);
     }
     let import_consent = if matches!(
         &update,
         Update::Failed(failure) if failure.code == FailureCode::ImportNeedsConsent
     ) {
-        cx.global_mut::<CoreService>().pending_import.take()
+        crate::write_safety::review::take_pending_import(cx)
     } else {
         None
     };
@@ -403,13 +403,16 @@ pub(super) fn apply(event: Event, cx: &mut App) {
     // A dialog that started an asynchronous task ends with it; the owner keeps
     // an unrelated dialog (a settings sheet, an import consent, the review)
     // from being closed by a success it did not ask for.
-    let dialog_owner = cx.global::<CoreService>().status.dialog_owner;
+    let dialog_owner = crate::app::dialog::owner(cx);
     let task_finished = match &update {
-        Update::Connected(_) => dialog_owner == Some(DialogOwner::Connect),
+        Update::Connected(_) => dialog_owner == Some(crate::app::dialog::DialogOwner::Connect),
         Update::Opened(_) => {
             matches!(
                 dialog_owner,
-                Some(DialogOwner::Connect | DialogOwner::Wizard)
+                Some(
+                    crate::app::dialog::DialogOwner::Connect
+                        | crate::app::dialog::DialogOwner::NewProject
+                )
             )
         }
         _ => false,
@@ -424,8 +427,16 @@ pub(super) fn apply(event: Event, cx: &mut App) {
         &update,
     );
 
+    let resets_flow = matches!(
+        &update,
+        Update::Loaded(_) | Update::Opened(_) | Update::Unloaded
+    );
+
     if !matches!(&update, Update::Nothing) {
-        cx.global_mut::<CoreService>().status.apply(update);
+        let review_cleared = cx.global_mut::<CoreService>().status.fold_update(update);
+        if review_cleared {
+            crate::write_safety::review::set_pending(cx, false);
+        }
         if let Some(layout) = project_layout {
             crate::state::session::AppState::update_global(cx, |state| {
                 state.layout.apply_project_layout(&layout);
@@ -443,7 +454,7 @@ pub(super) fn apply(event: Event, cx: &mut App) {
         if let Some(root) = remember {
             crate::project::remember(&root, cx);
         }
-        // Only the main layout shows the core status; the Settings window does not.
+        // Only the main shell view shows the core status; the Settings window does not.
         cx.refresh_windows();
     }
 
@@ -496,10 +507,14 @@ pub(super) fn apply(event: Event, cx: &mut App) {
         window
             .update(cx, |_, window, cx| {
                 window.close_dialog(cx);
-                cx.global_mut::<CoreService>().status.dialog_owner = None;
+                crate::app::dialog::finish(cx);
             })
             .ok();
     }
+    if resets_flow {
+        crate::app::dialog::finish(cx);
+    }
+
     if read_pages {
         // The session is read-only until proven otherwise; pulling the tune in
         // is the first thing it does, and it is also what fills the grid's
@@ -509,19 +524,19 @@ pub(super) fn apply(event: Event, cx: &mut App) {
     if poll {
         // The user's poll rate lives in the global connection settings; the
         // core clamps it to the same range.
-        let hz = crate::settings::preferences::AppSettings::global_poll_rate_hz(cx)
+        let poll_rate_hz = crate::settings::preferences::AppSettings::global_poll_rate_hz(cx)
             .clamp(MIN_POLL_HZ, MAX_POLL_HZ);
-        start_realtime(MILLIS_PER_SECOND / hz, cx);
+        start_realtime(MILLIS_PER_SECOND / poll_rate_hz, cx);
     }
     if refresh_status {
         refresh_tune_status(cx);
     }
-    if cx.global::<CoreService>().status.review_pending {
+    if crate::write_safety::review::is_pending(cx) {
         // The prompt replaces whatever dialog is in the way; it is the only
         // path that satisfies the core's write gate, so it cannot wait for a
         // user to close an unrelated dialog.
         cx.defer(|cx| {
-            crate::layout::write_dialogs::retry_pending_review(cx);
+            crate::write_safety::retry_pending_review(cx);
         });
     }
     if needs_import_consent {
@@ -529,7 +544,7 @@ pub(super) fn apply(event: Event, cx: &mut App) {
             if let Some(window) = crate::app::window::main(cx) {
                 window
                     .update(cx, |_, window, cx| {
-                        crate::layout::write_dialogs::show_import_consent(window, cx);
+                        crate::write_safety::show_import_consent(window, cx);
                     })
                     .ok();
             }

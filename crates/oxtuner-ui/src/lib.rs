@@ -34,6 +34,8 @@ pub mod curve;
 /// is why this module opts out of the documentation and pedantic lints the
 /// rest of the crate follows.
 pub mod dock;
+pub mod focus;
+pub mod format;
 pub mod indicator;
 pub mod table;
 /// The tab and tab bar.

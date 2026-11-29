@@ -12,15 +12,15 @@ use gpui_kit::{
 
 use crate::{
     constants::{APP_NAME, MAIN_WINDOW_MIN_HEIGHT, MAIN_WINDOW_MIN_WIDTH},
-    layout::{AppLayout, titlebar::titlebar_options},
     settings::preferences::AppSettings,
+    shell::{ShellView, titlebar::titlebar_options},
     state::session::{self, AppState},
 };
 
 /// The main window and the view inside it, once it exists.
 struct MainWindow {
     handle: AnyWindowHandle,
-    view: WeakEntity<AppLayout>,
+    view: WeakEntity<ShellView>,
 }
 
 impl Global for MainWindow {}
@@ -30,21 +30,37 @@ pub fn main(cx: &App) -> Option<AnyWindowHandle> {
     cx.try_global::<MainWindow>().map(|window| window.handle)
 }
 
-/// The main layout, when the window is still open.
-pub(crate) fn main_view(cx: &App) -> Option<gpui_kit::Entity<AppLayout>> {
+/// Runs `open` against the main window after the current action dispatch.
+///
+/// Deferred so a dialog that is closing first releases the window's modal
+/// slot: only one dialog may be open at a time.
+pub(crate) fn with_main_window(cx: &mut App, open: fn(&mut Window, &mut App)) {
+    cx.defer(move |cx| {
+        if let Some(main) = main(cx) {
+            main.update(cx, |_, window, cx| open(window, cx)).ok();
+        }
+    });
+}
+
+/// The main shell view, when the window is still open.
+pub(crate) fn main_view(cx: &App) -> Option<gpui_kit::Entity<ShellView>> {
     cx.try_global::<MainWindow>()
         .and_then(|window| window.view.upgrade())
 }
 
 /// Records the window the app just opened.
-pub(crate) fn set(cx: &mut App, handle: AnyWindowHandle, view: &gpui_kit::Entity<AppLayout>) {
+pub(crate) fn record_main_window(
+    cx: &mut App,
+    handle: AnyWindowHandle,
+    view: &gpui_kit::Entity<ShellView>,
+) {
     cx.set_global(MainWindow {
         handle,
         view: view.downgrade(),
     });
 }
 
-/// Repaints the main layout, not every window.
+/// Repaints the main shell view, not every window.
 ///
 /// Panel toggles and project changes are the layout's own state; repainting the
 /// Settings window for them would be wasted work.
@@ -122,7 +138,11 @@ pub fn bring_forward(window: &mut Window, cx: &mut App) {
 /// the minimum the first frame extends past the visible area; the platform
 /// enforces the minimum either way.
 pub fn options(cx: &App) -> WindowOptions {
-    let bounds = cx.global::<AppState>().data().window.windowed_bounds(cx);
+    let bounds = cx
+        .global::<AppState>()
+        .session_document()
+        .window
+        .windowed_bounds(cx);
 
     WindowOptions {
         // No native caption: AppKit keeps the traffic lights but draws no title
@@ -189,7 +209,7 @@ pub fn restore(window: &mut Window, cx: &mut App) {
     // near-full window back into "open at a usable size, then maximize".
     if cx
         .global::<AppState>()
-        .data()
+        .session_document()
         .window
         .bounds_are_maximize_shaped(cx)
     {
@@ -201,7 +221,7 @@ pub fn restore(window: &mut Window, cx: &mut App) {
         AppState::save(cx);
     }
 
-    let maximized = cx.global::<AppState>().data().window.maximized;
+    let maximized = cx.global::<AppState>().session_document().window.maximized;
     tracing::debug!(
         maximized,
         width = window.bounds().size.width.as_f32(),

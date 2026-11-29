@@ -4,31 +4,7 @@
 //! document is drawn. Keeping the presentation together means two editors that
 //! show the same kind of row cannot drift apart.
 
-use gpui_kit::{App, MouseButton, MouseDownEvent, Window};
-
-pub(crate) mod constant;
-pub(crate) mod new_project;
-
-/// Releases window focus when a left press lands on the background.
-///
-/// Capture runs before the press reaches its target, so blurring now still
-/// lets a control take focus afterwards: inputs focus on press, buttons and
-/// pickers stop the event and focus themselves. Anything else leaves the
-/// window unfocused. Blurring before delivery also disarms popover focus
-/// restore, which would otherwise pull focus back to a dismissed dropdown's
-/// trigger and make a compare-after-delivery lie.
-pub(crate) fn release_focus_on_background()
--> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
-    |event, window, cx| {
-        if event.button != MouseButton::Left {
-            return;
-        }
-
-        if window.focused(cx).is_some() {
-            window.blur(cx);
-        }
-    }
-}
+pub(crate) use oxtuner_ui::focus::release_on_background as release_focus_on_background;
 
 #[cfg(test)]
 mod tests {
@@ -41,7 +17,7 @@ mod tests {
     };
     use oxtuner_core::DialogSelectOption;
 
-    use super::constant::{ConstantInput, ConstantSelect, InputKind};
+    use crate::tune::dialog_editor::constant::{ConstantInput, ConstantSelect, InputKind};
 
     /// A background with a real dialog input row and a real dialog dropdown
     /// row, the way the dialog editor owns them.

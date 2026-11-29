@@ -412,7 +412,7 @@ impl AppSettings {
     }
 
     /// Whether writes start enabled for the next launch.
-    pub(crate) fn writes_enabled(cx: &App) -> bool {
+    pub(crate) fn writes_are_enabled(cx: &App) -> bool {
         cx.global::<Self>().settings.safety.writes_enabled
     }
 
@@ -427,7 +427,7 @@ impl AppSettings {
     }
 
     /// Whether the last project reopens at start-up.
-    pub(crate) fn auto_reopen(cx: &App) -> bool {
+    pub(crate) fn should_reopen_last_project(cx: &App) -> bool {
         cx.global::<Self>().settings.project.auto_reopen
     }
 
@@ -461,8 +461,7 @@ mod tests {
     fn a_malformed_file_is_kept_aside_and_replaced_by_defaults() {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_nanos())
-            .unwrap_or_default();
+            .map_or_default(|elapsed| elapsed.as_nanos());
         let directory = std::env::temp_dir().join(format!(
             "oxtuner-settings-test-{}-{stamp}",
             std::process::id()

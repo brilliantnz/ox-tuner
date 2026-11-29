@@ -88,7 +88,7 @@ pub(crate) fn content(record: &NotificationRecord, cx: &App) -> AnyElement {
                             .xsmall()
                             .on_click(move |_, window, cx| {
                                 cx.stop_propagation();
-                                window.remove_notification1::<super::Notifications>(id, cx);
+                                window.remove_notification1::<super::NotificationCenter>(id, cx);
                                 activate(id, window, cx);
                             }),
                     )
