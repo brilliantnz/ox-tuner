@@ -371,16 +371,11 @@ impl Definition {
                 constant.address,
                 constant.shape,
                 constant.units,
-                constant
-                    .scale
-                    .as_ref()
-                    .map(ToString::to_string)
-                    .unwrap_or_default(),
+                constant.scale.as_ref().map_or_default(ToString::to_string),
                 constant
                     .translate
                     .as_ref()
-                    .map(ToString::to_string)
-                    .unwrap_or_default()
+                    .map_or_default(ToString::to_string)
             );
         }
         let _ = writeln!(out, "pc_variables|{}", self.pc_variables.len());
@@ -393,31 +388,20 @@ impl Definition {
                 variable.data_type,
                 variable.shape,
                 variable.units,
-                variable
-                    .scale
-                    .as_ref()
-                    .map(ToString::to_string)
-                    .unwrap_or_default(),
+                variable.scale.as_ref().map_or_default(ToString::to_string),
                 variable
                     .translate
                     .as_ref()
-                    .map(ToString::to_string)
-                    .unwrap_or_default(),
+                    .map_or_default(ToString::to_string),
                 variable
                     .minimum
                     .as_ref()
-                    .map(ToString::to_string)
-                    .unwrap_or_default(),
+                    .map_or_default(ToString::to_string),
                 variable
                     .maximum
                     .as_ref()
-                    .map(ToString::to_string)
-                    .unwrap_or_default(),
-                variable
-                    .digits
-                    .as_ref()
-                    .map(ToString::to_string)
-                    .unwrap_or_default(),
+                    .map_or_default(ToString::to_string),
+                variable.digits.as_ref().map_or_default(ToString::to_string),
                 variable.flags,
             );
         }

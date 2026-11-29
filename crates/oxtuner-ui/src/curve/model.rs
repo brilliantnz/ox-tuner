@@ -496,8 +496,7 @@ impl CurveModel {
         let points = self
             .snapshot
             .as_ref()
-            .map(|snapshot| snapshot.points.as_slice())
-            .unwrap_or_default();
+            .map_or_default(|snapshot| snapshot.points.as_slice());
         let data = data_range(points.iter().map(|point| point.x));
 
         match (declared, data) {

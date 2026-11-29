@@ -1194,8 +1194,7 @@ fn insert_channel_value(
 ) {
     let channel = fields
         .get(1)
-        .map(|field| crate::fields::unquote(field).to_owned())
-        .unwrap_or_default();
+        .map_or_default(|field| crate::fields::unquote(field).to_owned());
     let is_connect = lowered == "channelvalueonconnect";
     let variable = PcVariable {
         name: key.to_owned(),

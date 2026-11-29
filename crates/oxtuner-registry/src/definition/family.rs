@@ -126,8 +126,7 @@ pub fn parse_signature(signature: &str) -> Result<FirmwareId, RegistryError> {
 
     let tail = raw
         .split_once([' ', '\t'])
-        .map(|(_, tail)| tail.trim())
-        .unwrap_or_default();
+        .map_or_default(|(_, tail)| tail.trim());
 
     if tail.is_empty() {
         return Err(RegistryError::new(

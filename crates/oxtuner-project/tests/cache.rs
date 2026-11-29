@@ -90,15 +90,13 @@ impl Fixture {
     }
 
     fn cache_files(&self) -> Vec<PathBuf> {
-        fs::read_dir(&self.cache)
-            .map(|entries| {
-                entries
-                    .flatten()
-                    .map(|entry| entry.path())
-                    .filter(|path| path.extension().is_some_and(|ext| ext == "defcache"))
-                    .collect()
-            })
-            .unwrap_or_default()
+        fs::read_dir(&self.cache).map_or_default(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "defcache"))
+                .collect()
+        })
     }
 }
 

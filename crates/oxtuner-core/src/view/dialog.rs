@@ -273,7 +273,7 @@ impl<'project> RowWalk<'project> {
                         .get_ignore_case(variable)
                         .map(|variable| variable.options.as_ref())
                 })
-                .map(|options| {
+                .map_or_default(|options| {
                     options
                         .iter()
                         .filter(|option| !option.hidden)
@@ -283,7 +283,6 @@ impl<'project> RowWalk<'project> {
                         })
                         .collect::<Vec<_>>()
                 })
-                .unwrap_or_default()
                 .into();
 
             self.options_cache
@@ -454,8 +453,7 @@ impl<'project> RowWalk<'project> {
             label: row
                 .fields
                 .first()
-                .map(|field| oxtuner_ini::fields::unquote(field).to_owned())
-                .unwrap_or_default(),
+                .map_or_default(|field| oxtuner_ini::fields::unquote(field).to_owned()),
             visibility_expression: and_gate(self.gates.visible.as_deref(), visibility),
             enable_expression: and_gate(self.gates.enabled.as_deref(), enabled),
             gates: GateState::default(),
@@ -627,11 +625,7 @@ pub(crate) fn panel_target(row: &DialogRow) -> Option<&str> {
 
     let unquoted = oxtuner_ini::fields::unquote(field).trim();
 
-    let bare = unquoted
-        .split('{')
-        .next()
-        .map(str::trim)
-        .unwrap_or_default();
+    let bare = unquoted.split('{').next().map_or_default(str::trim);
 
     (!bare.is_empty()).then_some(bare)
 }
@@ -891,8 +885,7 @@ fn resolve_reference(
     let first = row
         .fields
         .get(label_at)
-        .map(|field| oxtuner_ini::fields::unquote(field).trim())
-        .unwrap_or_default();
+        .map_or_default(|field| oxtuner_ini::fields::unquote(field).trim());
     let (token, _) = split_gate(first);
 
     if token.is_empty() {
@@ -961,8 +954,7 @@ fn preset_option(project: &Project, row: &DialogRow) -> DialogPresetOption {
         label: row
             .fields
             .first()
-            .map(|field| oxtuner_ini::fields::unquote(field).to_owned())
-            .unwrap_or_default(),
+            .map_or_default(|field| oxtuner_ini::fields::unquote(field).to_owned()),
         assignments,
         power_cycle,
     }
@@ -977,8 +969,7 @@ fn command_row(project: &Project, row: &DialogRow, gates: &InheritedGates) -> Di
     let command = row
         .fields
         .get(1)
-        .map(|field| oxtuner_ini::fields::unquote(field).trim().to_owned())
-        .unwrap_or_default();
+        .map_or_default(|field| oxtuner_ini::fields::unquote(field).trim().to_owned());
 
     let mut flags = Vec::new();
     let mut slots = Vec::new();
@@ -1003,8 +994,7 @@ fn command_row(project: &Project, row: &DialogRow, gates: &InheritedGates) -> Di
         label: row
             .fields
             .first()
-            .map(|field| oxtuner_ini::fields::unquote(field).to_owned())
-            .unwrap_or_default(),
+            .map_or_default(|field| oxtuner_ini::fields::unquote(field).to_owned()),
         command: command.clone(),
         visibility_expression: and_gate(gates.visible.as_deref(), visibility),
         enable_expression: and_gate(gates.enabled.as_deref(), enabled),
@@ -1129,8 +1119,7 @@ fn widget_limits(row: &DialogRow) -> (String, Option<f64>, Option<f64>) {
     let units = row
         .fields
         .get(at)
-        .map(|field| oxtuner_ini::fields::unquote(field).trim().to_owned())
-        .unwrap_or_default();
+        .map_or_default(|field| oxtuner_ini::fields::unquote(field).trim().to_owned());
 
     let number = |index: usize| {
         row.fields
@@ -1240,8 +1229,7 @@ fn field_row(walk: &mut RowWalk<'_>, row: &DialogRow, section: &str) -> Option<D
     let raw_label = row
         .fields
         .get(label_at)
-        .map(|field| oxtuner_ini::fields::unquote(field).to_owned())
-        .unwrap_or_default();
+        .map_or_default(|field| oxtuner_ini::fields::unquote(field).to_owned());
     let (label, label_tone) = split_label(&raw_label);
 
     let tune = project.tune();

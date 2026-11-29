@@ -133,8 +133,7 @@ pub(crate) fn write(project: &Project, label: &str) -> Result<PathBuf, SnapshotE
     let bytes = project.snapshot_msq().map_err(SnapshotError::Render)?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis())
-        .unwrap_or_default();
+        .map_or_default(|elapsed| elapsed.as_millis());
     // The sequence keeps two writes in one millisecond from sharing the final
     // name, and the process id keeps their temporaries apart.
     let sequence = TEMPORARY_SEQUENCE.fetch_add(1, Ordering::Relaxed);
@@ -241,8 +240,7 @@ mod tests {
         let sequence = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_nanos())
-            .unwrap_or_default();
+            .map_or_default(|elapsed| elapsed.as_nanos());
         let directory = std::env::temp_dir().join(format!(
             "oxtuner-snapshot-{}-{stamp}-{sequence}",
             std::process::id()
