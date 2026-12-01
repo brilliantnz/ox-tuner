@@ -78,8 +78,9 @@ jobs:
   # and the three run side by side.
   #
   # None of them repeats on an approval: the same commit already passed them on
-  # its `pull_request` run. This repository has no require-status-check branch
-  # protection, so a skipped check on the approval run cannot block a merge.
+  # its `pull_request` run. The `main` ruleset requires these contexts, and a
+  # job skipped by a condition reports success, so the approval run cannot
+  # block a merge.
   fmt:
     name: fmt (rust)
     needs: gate
