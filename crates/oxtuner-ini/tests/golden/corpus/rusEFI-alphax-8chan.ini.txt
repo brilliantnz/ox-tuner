@@ -1,0 +1,19 @@
+signature|rusEFI master.2026.11.22.alphax-8chan.2073011890
+signature_section|TunerStudio
+spec|None
+endianness|little
+pages|5
+page_geometry|1:17716:0,2:256:0,3:2048:0,4:1268:0,5:10000:0
+constants|1991
+pc_variables|51
+channels|1138
+tables|116
+curves|79
+gauges|397
+dialogs|820
+coverage|99.91
+diagnostics|6
+note|duplicate-logger|1
+note|fold-deferred|3
+note|hash-comments|1
+note|non-utf8|1

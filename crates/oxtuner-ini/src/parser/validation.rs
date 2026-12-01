@@ -12,6 +12,9 @@ use crate::model::Capabilities;
 use crate::error::{Diagnostic, Severity, extend_bounded};
 use crate::expr::Expr;
 use crate::model::{ChannelKind, Definition, Dimension, Number, Shape, Text};
+use crate::preprocess::SourceFile;
+
+use super::ValidationOrigins;
 
 /// Node count above which a definition is reported as over budget. Each tree
 /// already has a hard depth and source cap; this is a whole-file report, not an
@@ -104,7 +107,11 @@ pub(crate) fn promote_live_cursors(definition: &mut Definition) {
     }
 }
 
-pub(crate) fn validate_expression_calls(definition: &mut Definition) {
+pub(crate) fn validate_expression_calls(
+    definition: &mut Definition,
+    sources: &[SourceFile],
+    origins: &ValidationOrigins,
+) {
     let mut issues = Issues::new();
 
     walk_entries(definition, &mut issues);
@@ -117,7 +124,15 @@ pub(crate) fn validate_expression_calls(definition: &mut Definition) {
         .reasons
         .into_values()
         .map(|(line, section, reason)| {
-            Diagnostic::new(Severity::Note, "fold-deferred", reason, line, &section)
+            let source = origins.source(sources, &section, line);
+            Diagnostic::at(
+                Severity::Note,
+                "fold-deferred",
+                reason,
+                source,
+                line,
+                &section,
+            )
         })
         .collect();
 

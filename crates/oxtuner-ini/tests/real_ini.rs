@@ -16,7 +16,7 @@
 
 use std::path::PathBuf;
 
-use oxtuner_ini::{SettingsContext, parse_bytes};
+use oxtuner_ini::{Definition, SettingsContext, parse_bytes};
 
 fn load(variable: &str, fallback: &str) -> Option<(String, Vec<u8>)> {
     let path = std::env::var(variable).map_or_else(
@@ -82,6 +82,81 @@ fn report(name: &str, definition: &oxtuner_ini::Definition) {
     println!("errors: {errors}, warnings: {warnings}");
 }
 
+/// Semantic parity for the Speeduino reference definition: page geometry,
+/// scalar attributes, bit options and one computed channel.
+#[expect(
+    clippy::missing_assert_message,
+    reason = "each comparison names its field through the selector call beside it"
+)]
+fn assert_speeduino_model(definition: &Definition) {
+    assert_eq!(definition.pages.len(), 15);
+
+    // Page geometry is positional and the whole list must survive intact.
+    let sizes: Vec<u32> = definition.pages.iter().map(|page| page.size).collect();
+    assert_eq!(
+        sizes,
+        [
+            128, 288, 288, 128, 288, 128, 240, 384, 192, 192, 288, 192, 128, 288, 256
+        ]
+    );
+    assert_eq!(
+        definition
+            .page(1)
+            .and_then(|page| page.read_command.as_ref())
+            .map(|command| command.raw.as_str()),
+        Some("p%2i%2o%2c")
+    );
+
+    // A scalar keeps its class, address, scale and limits.
+    let req_fuel = definition.constant("reqFuel").expect("reqFuel");
+    assert_eq!(req_fuel.class, oxtuner_ini::ConstantClass::Scalar);
+    assert_eq!(req_fuel.data_type, oxtuner_ini::DataType::U08);
+    assert_eq!(req_fuel.page, 1);
+    assert_eq!(req_fuel.address, Some(24));
+    assert_eq!(
+        req_fuel
+            .scale
+            .as_ref()
+            .and_then(oxtuner_ini::Number::literal),
+        Some(0.1)
+    );
+    assert_eq!(
+        req_fuel
+            .maximum
+            .as_ref()
+            .and_then(oxtuner_ini::Number::literal),
+        Some(25.5)
+    );
+
+    // A `bits` entry keeps its option labels in order, including the hidden
+    // `INVALID` slot, so the value written by the UI lines up with the firmware.
+    let afr_protect = definition
+        .constant("afrProtectEnabled")
+        .expect("afrProtectEnabled");
+    let labels: Vec<(&str, bool)> = afr_protect
+        .options
+        .iter()
+        .map(|option| (option.label.as_str(), option.hidden))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            ("Off", false),
+            ("Fixed mode", false),
+            ("Table mode", false),
+            ("INVALID", true),
+        ]
+    );
+
+    // A computed output channel keeps its expression rather than being guessed.
+    let req_fuel_channel = definition
+        .channels
+        .get("req_fuel")
+        .expect("req_fuel channel");
+    assert!(req_fuel_channel.is_computed());
+    assert_eq!(req_fuel_channel.units.literal(), Some(""));
+}
+
 #[test]
 fn the_reference_speeduino_ini_parses() {
     let Some((path, bytes)) = load(
@@ -112,7 +187,8 @@ fn the_reference_speeduino_ini_parses() {
         "tables: {}",
         definition.tables.len()
     );
-    assert_eq!(definition.pages.len(), 15);
+
+    assert_speeduino_model(&definition);
 
     // The settings-before-commands rule (ADR-0006): `COMMS_COMPAT` selects the
     // `B` burn command, `mcu_stm32` the smaller blocking factor.
@@ -235,6 +311,20 @@ fn the_reference_rusefi_ini_parses() {
         definition.channels.len()
     );
     assert_eq!(definition.pages.len(), 5);
+
+    // The parallel page lists are positional: every page keeps its slot and a
+    // non-empty size. Exact sizes are pinned by the corpus snapshot, because the
+    // pinned rusEFI revisions differ in page geometry.
+    let sizes: Vec<u32> = definition.pages.iter().map(|page| page.size).collect();
+    assert_eq!(sizes.len(), 5);
+    assert!(sizes.iter().all(|size| *size > 0), "sizes: {sizes:?}");
+    assert_eq!(
+        definition
+            .page(2)
+            .and_then(|page| page.identifier.as_ref())
+            .map(|command| command.raw.as_str()),
+        Some("\\x00\\x01")
+    );
 
     // Pages 2 and 3 declare an empty burn command: they cannot be burned.
     assert!(

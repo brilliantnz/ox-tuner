@@ -14,10 +14,9 @@
 //! Diagnostics are flushed after each block, and a sink's final work runs
 //! after that section's last block, so the report follows source order instead
 //! of being grouped by section name. Parse-stage diagnostics carry the source
-//! path from their [`SourcePos`]. Model structs hold only the local line number,
-//! so validation keeps a parse-time map of the positions it may report on;
-//! diagnostics built later from a frozen entry without that map (comms-key
-//! winners, fold-deferred notes) have no file. Coverage is recorded once, in
+//! path from their [`SourcePos`]. Final validation resolves the file through a
+//! `(section, line)` map built while parsing, leaving it unset only when that
+//! line is ambiguous between included files. Coverage is recorded once, in
 //! first-appearance order.
 //!
 //! Nothing here panics. A section this build does not model is kept verbatim in
@@ -223,9 +222,38 @@ struct ValidationOrigins {
     pc_variables: HashMap<String, SourcePos>,
     tables: HashMap<String, SourcePos>,
     curves: HashMap<String, SourcePos>,
+    /// The file of every understood line, keyed by the lowercased section name
+    /// and the local line. Final validation still names entries only by
+    /// `(section, line)`, so this is what keeps an include's file identity.
+    ///
+    /// Two files can write the same section on the same local line. The entry
+    /// then holds `None`, and a diagnostic falls back to no source rather than
+    /// naming a file that may be the wrong one.
+    lines: HashMap<(String, u32), Option<SourceId>>,
 }
 
 impl ValidationOrigins {
+    /// Records the file of every understood line in one section.
+    ///
+    /// Only a parse that can mix files needs this: with one source the line is
+    /// unambiguous, and `locate_entry` falls back to that file directly.
+    fn add_lines(&mut self, section: &str, understood: &BTreeSet<SourcePos>) {
+        let key = section.to_ascii_lowercase();
+
+        for position in understood {
+            match self.lines.entry((key.clone(), position.line)) {
+                Entry::Vacant(entry) => {
+                    entry.insert(Some(position.source));
+                }
+                Entry::Occupied(mut entry) => {
+                    if *entry.get() != Some(position.source) {
+                        entry.insert(None);
+                    }
+                }
+            }
+        }
+    }
+
     /// Adds the positions one section parser recorded, if validation reads them.
     fn add_section(&mut self, section: &str, origins: HashMap<String, SourcePos>) {
         let target = match section.to_ascii_lowercase().as_str() {
@@ -237,6 +265,23 @@ impl ValidationOrigins {
         };
 
         target.extend(origins);
+    }
+
+    /// The path of the file a section-and-line pair came from, when it is
+    /// unambiguous.
+    fn source<'a>(&self, sources: &'a [SourceFile], section: &str, line: u32) -> Option<&'a str> {
+        // A single-source parse cannot be ambiguous, and a named one still
+        // knows its file even though no line map was built.
+        if let [file] = sources {
+            return file.path.as_deref();
+        }
+
+        let key = (section.to_ascii_lowercase(), line);
+        let source = self.lines.get(&key).copied().flatten()?;
+
+        sources
+            .get(source.index())
+            .and_then(|file| file.path.as_deref())
     }
 }
 
@@ -346,7 +391,14 @@ fn parse_sections(
 
     let mut origins = ValidationOrigins::default();
     for (section, mut slot) in slots {
-        origins.add_section(&section, slot.parser.take_origins());
+        // The understood set is consumed before the name-keyed origins so the
+        // two borrows do not overlap.
+        let understood = std::mem::take(&mut slot.parser.understood);
+        if record_origins {
+            origins.add_lines(&section, &understood);
+        }
+        let named = slot.parser.take_origins();
+        origins.add_section(&section, named);
     }
 
     (coverage, origins)
@@ -754,13 +806,13 @@ pub(crate) fn entry_line<'a>(
 
 /// Cross-section validation and reference resolution.
 fn finalize(definition: &mut Definition, sources: &[SourceFile], origins: &ValidationOrigins) {
-    resolve_comms_keys(definition);
+    resolve_comms_keys(definition, sources, origins);
     apply_extension_flags(definition);
     validation::promote_live_cursors(definition);
     validation::resolve_dynamic_shapes(definition);
     validate_pages(definition, sources, origins);
     validate_references(definition, sources, origins);
-    validation::validate_expression_calls(definition);
+    validation::validate_expression_calls(definition, sources, origins);
 }
 
 /// Resolves communication keys that appear in more than one section.
@@ -768,7 +820,11 @@ fn finalize(definition: &mut Definition, sources: &[SourceFile], origins: &Valid
 /// A header declaration wins over a page-local one, whichever order the file
 /// wrote them in. The note names the winning key spelling and both locations so
 /// a changed `blockingFactor` can be traced without re-reading the whole file.
-fn resolve_comms_keys(definition: &mut Definition) {
+fn resolve_comms_keys(
+    definition: &mut Definition,
+    files: &[SourceFile],
+    origins: &ValidationOrigins,
+) {
     let sources = std::mem::take(&mut definition.comms_sources);
     let mut notes = Vec::new();
 
@@ -794,13 +850,14 @@ fn resolve_comms_keys(definition: &mut Definition) {
                 || format!("{} other declaration(s)", candidates.len() - 1),
                 |source| format!("[{}] line {}", source.section, source.line),
             );
-            notes.push(Diagnostic::new(
+            notes.push(Diagnostic::at(
                 Severity::Note,
                 "comms-key-winner",
                 format!(
                     "`{}` from [{}] line {} wins over {other}",
                     winner.key, winner.section, winner.line
                 ),
+                origins.source(files, &winner.section, winner.line),
                 winner.line,
                 &winner.section,
             ));
@@ -2252,6 +2309,124 @@ yBins = otherBins, secondChannel
             diagnostic
                 .to_string()
                 .starts_with("engine/tables.inc:2: warning:")
+        );
+    }
+
+    #[test]
+    fn a_named_single_file_validation_note_names_the_file() {
+        let definition = parse_str_with_source(
+            "[MegaTune]\nsignature = \"x\"\n[Constants]\npage = 1\n\
+             delayed = scalar, U08, 0, \"u\", { lastValue(rpm) }, 0, 0, 255, 0\n",
+            &SettingsContext::new(),
+            "main.ini",
+            &|_| None,
+        )
+        .expect("parses");
+
+        let diagnostic = definition
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "fold-deferred")
+            .expect("the deferred call is reported");
+        assert_eq!(diagnostic.source.as_deref(), Some("main.ini"));
+    }
+
+    #[test]
+    fn a_deferred_expression_note_in_an_include_names_the_file() {
+        let resolver = |request: IncludeRequest<'_>| {
+            match request.path {
+            "engine/values.inc" => Some(Include {
+                path: "engine/values.inc".to_owned(),
+                text: "[Constants]\ndelayed = scalar, U08, 0, \"u\", { lastValue(rpm) }, 0, 0, 255, 0\n"
+                    .to_owned(),
+            }),
+            _ => None,
+        }
+        };
+        let definition = parse_str_with_source(
+            "[MegaTune]\nsignature = \"x\"\n[Constants]\nnPages = 1\npageSize = 64\npage = 1\n#include engine/values.inc\n",
+            &SettingsContext::new(),
+            "main.ini",
+            &resolver,
+        )
+        .expect("parses");
+
+        let diagnostic = definition
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "fold-deferred")
+            .expect("the deferred call is reported");
+        assert_eq!(diagnostic.source.as_deref(), Some("engine/values.inc"));
+        assert_eq!(diagnostic.line, Some(2));
+        assert!(
+            diagnostic
+                .to_string()
+                .starts_with("engine/values.inc:2: note:"),
+            "{diagnostic}"
+        );
+    }
+
+    #[test]
+    fn a_comms_key_winner_in_an_include_names_the_file() {
+        let resolver = |request: IncludeRequest<'_>| match request.path {
+            "engine/comms.inc" => Some(Include {
+                path: "engine/comms.inc".to_owned(),
+                // Line 4 is unique to this file: the top file also writes
+                // `[MegaTune]` lines 1–3, and a shared local line number would
+                // be genuinely ambiguous without per-entry positions.
+                text: "[MegaTune]\n\n\nblockingFactor = 64\n".to_owned(),
+            }),
+            _ => None,
+        };
+        let definition = parse_str_with_source(
+            "[MegaTune]\nsignature = \"x\"\nblockingFactor = 128\n#include engine/comms.inc\n",
+            &SettingsContext::new(),
+            "main.ini",
+            &resolver,
+        )
+        .expect("parses");
+
+        assert_eq!(definition.comms.blocking_factor, Some(64));
+        let diagnostic = definition
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "comms-key-winner")
+            .expect("the competing declaration is reported");
+        assert_eq!(diagnostic.source.as_deref(), Some("engine/comms.inc"));
+        assert_eq!(diagnostic.line, Some(4));
+    }
+
+    #[test]
+    fn a_comms_key_winner_shared_line_is_not_attributed_to_one_file() {
+        let resolver = |request: IncludeRequest<'_>| match request.path {
+            "engine/a.inc" => Some(Include {
+                path: "engine/a.inc".to_owned(),
+                text: "[MegaTune]\n\n\nblockingFactor = 64\n".to_owned(),
+            }),
+            "engine/b.inc" => Some(Include {
+                path: "engine/b.inc".to_owned(),
+                text: "[MegaTune]\n\n\nblockingFactor = 128\n".to_owned(),
+            }),
+            _ => None,
+        };
+        let definition = parse_str_with_source(
+            "[MegaTune]\nsignature = \"x\"\n#include engine/a.inc\n#include engine/b.inc\n",
+            &SettingsContext::new(),
+            "main.ini",
+            &resolver,
+        )
+        .expect("parses");
+
+        assert_eq!(definition.comms.blocking_factor, Some(128));
+        let diagnostic = definition
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "comms-key-winner")
+            .expect("the competing declaration is reported");
+        assert_eq!(diagnostic.line, Some(4));
+        assert_eq!(
+            diagnostic.source, None,
+            "two included files share line 4; naming either would be a guess"
         );
     }
 
