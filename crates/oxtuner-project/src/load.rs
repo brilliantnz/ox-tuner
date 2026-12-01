@@ -27,7 +27,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use oxtuner_ini::expr::EvalContext;
-use oxtuner_ini::{ChannelKind, DataType, Definition};
+use oxtuner_ini::{ChannelKind, DataType, Definition, Shape};
 use oxtuner_tune::{EntryShape, Owner, PageRebuild, Tune, TuneLayout, Values, VariableSpec};
 
 use crate::check::{IssueKind, LoadReport, check_page_data};
@@ -344,7 +344,8 @@ struct FileValues {
     /// shadows: the channel describes what the value means, the file only
     /// holds the controller's copy of it.
     pc_values: HashMap<String, f64>,
-    /// Arrays with more than one element, for `arrayValue`.
+    /// Numeric arrays for `arrayValue`, including one-cell arrays written with
+    /// a single token.
     arrays: HashMap<String, Vec<f64>>,
 }
 
@@ -393,19 +394,30 @@ fn collect_tune_values(tune: &Tune) -> FileValues {
         let key = spec.name.to_ascii_lowercase();
 
         if user.len() > 1 {
-            // Match `collect_file_values`: a multi-token value is only an
-            // array, never a scalar for a plain name reference.
-            values.arrays.insert(key, user);
+            if user.iter().all(|value| value.is_finite()) {
+                values.arrays.insert(key, user);
+            }
             continue;
+        }
+
+        // A declared one-cell array is still an array for an element lookup.
+        if matches!(spec.shape, EntryShape::Array { .. })
+            && let Some(first) = user.first()
+            && first.is_finite()
+        {
+            values.arrays.insert(key.clone(), vec![*first]);
         }
 
         if spec.ini_page().is_none()
             && let Some(first) = user.first()
+            && first.is_finite()
         {
             values.pc_values.insert(key.clone(), *first);
         }
 
-        if let Some(first) = user.first() {
+        if let Some(first) = user.first()
+            && first.is_finite()
+        {
             values.constants.insert(key, *first);
         }
     }
@@ -413,13 +425,29 @@ fn collect_tune_values(tune: &Tune) -> FileValues {
     values
 }
 
+/// Whether the definition declares `name` as a numeric array.
+///
+/// A one-cell array is written with one token, which looks just like a scalar
+/// in the file. The declared shape is the only way to tell the two apart.
+fn is_declared_array(definition: &Definition, name: &str) -> bool {
+    let is_array = |shape: &Shape| matches!(shape, Shape::List(_) | Shape::Table { .. });
+
+    definition
+        .constant(name)
+        .is_some_and(|constant| is_array(&constant.shape))
+        || definition
+            .pc_variables
+            .get_ignore_case(name)
+            .is_some_and(|variable| is_array(&variable.shape))
+}
+
 /// Collects the file values that presentation expressions can read.
 ///
 /// Bit fields are stored as labels, so they are mapped back through the
 /// definition's option list, the same way [`load_entry`] maps them on the way
-/// into the tune. Multi-element arrays feed `arrayValue()` and `name[index]`;
-/// a single-token value (including a one-cell array) is a scalar and lands only
-/// in the scalar map.
+/// into the tune. Multi-token values feed `arrayValue()` and `name[index]`; a
+/// declared one-cell array also feeds them with its single token, while still
+/// answering a plain name reference as a scalar.
 fn collect_file_values(msq: &Msq, definition: &Definition) -> FileValues {
     let mut values = FileValues::default();
 
@@ -446,11 +474,12 @@ fn collect_file_values(msq: &Msq, definition: &Definition) -> FileValues {
                 let mut valid = true;
 
                 for token in std::iter::once(first).chain(second).chain(tokens) {
-                    if let Ok(value) = token.parse::<f64>() {
-                        array.push(value);
-                    } else {
-                        valid = false;
-                        break;
+                    match token.parse::<f64>() {
+                        Ok(value) if value.is_finite() => array.push(value),
+                        _ => {
+                            valid = false;
+                            break;
+                        }
                     }
                 }
 
@@ -479,8 +508,17 @@ fn collect_file_values(msq: &Msq, definition: &Definition) -> FileValues {
         };
 
         if let Ok(value) = text.trim().parse::<f64>() {
-            // A scalar number, or a bit field written as a bare number.
-            map.insert(key, value);
+            if value.is_finite() {
+                // A scalar number, or a bit field written as a bare number.
+                map.insert(key.clone(), value);
+
+                // Expressions read the written text, including a quoted
+                // number; the loader may still reject that spelling and keep
+                // its default.
+                if is_declared_array(definition, &entry.name) {
+                    values.arrays.insert(key, vec![value]);
+                }
+            }
 
             continue;
         }
@@ -620,7 +658,8 @@ impl<'a> Resolver<'a> {
     ///
     /// The dialect prefixes the reference with `array.`; both spellings land on
     /// the same file array. A fraction index or a name the file does not carry
-    /// stays unresolved.
+    /// stays unresolved. Element lookups read the file/tune copy directly; a
+    /// computed channel of the same name shadows only a plain-name reference.
     #[expect(
         clippy::cast_possible_truncation,
         clippy::as_conversions,
@@ -1668,6 +1707,277 @@ viaIndex = array, U08, 8, [3], "", { alpha[1] }, 0, 0, 255, 0
             "{:?}",
             loaded.report.warnings
         );
+    }
+
+    #[test]
+    fn a_one_cell_file_array_is_readable_by_both_element_forms() {
+        let definition = parse_str(
+            r#"
+[MegaTune]
+signature = "speeduino 202501"
+
+[Constants]
+nPages = 1
+pageSize = 64
+page = 1
+alpha = array, U08, 0, [1], "", 1, 0, 0, 255, 0
+viaFunction = scalar, U08, 4, "", { arrayValue(array.alpha, 0) }, 0, 0, 255, 0
+viaIndex = scalar, U08, 5, "", { alpha[0] }, 0, 0, 255, 0
+plainName = scalar, U08, 6, "", { alpha * 2 }, 0, 0, 255, 0
+"#,
+            &SettingsContext::new(),
+        )
+        .expect("definition parses");
+        let msq = Msq::parse(
+            r#"<msq>
+    <versionInfo fileFormat="5.0" nPages="1" signature="speeduino 202501"/>
+    <page number="0" size="64">
+        <constant name="ALPHA">7</constant>
+        <constant name="viaFunction">21</constant>
+        <constant name="viaIndex">21</constant>
+        <constant name="plainName">21</constant>
+    </page>
+</msq>"#
+                .as_bytes(),
+        )
+        .expect("msq parses");
+
+        let values = collect_file_values(&msq, &definition);
+        assert_eq!(values.arrays.get("alpha"), Some(&vec![7.0]));
+
+        let loaded = load(&msq, &definition);
+
+        // Both element forms read the single cell as 7, so user 21 is raw 3.
+        assert_eq!(
+            loaded.tune.raw_at("viaFunction", 0).expect("viaFunction"),
+            3.0
+        );
+        assert_eq!(loaded.tune.raw_at("viaIndex", 0).expect("viaIndex"), 3.0);
+        // The plain name reads the scalar 7, so the scale is 14. User 21 is
+        // raw 1.5, which an integer U08 stores as 2.
+        assert_eq!(
+            loaded.tune.raw_at("plainName", 0).expect("plainName"),
+            2.0,
+            "a plain name reference still reads the scalar value"
+        );
+        assert!(
+            loaded
+                .report
+                .warnings
+                .iter()
+                .all(|issue| !issue.message.contains("presentation attribute")),
+            "{:?}",
+            loaded.report.warnings
+        );
+    }
+
+    #[test]
+    fn a_one_cell_tune_array_is_readable_when_a_layout_is_rebuilt() {
+        let definition = parse_str(
+            r#"
+[MegaTune]
+signature = "speeduino 202501"
+
+[Constants]
+nPages = 1
+pageSize = 64
+page = 1
+alpha = array, U08, 0, [1], "", 1, 0, 0, 255, 0
+viaIndex = scalar, U08, 4, "", { alpha[0] * 2 }, 0, 0, 255, 0
+plain = scalar, U08, 5, "", { alpha + 1 }, 0, 0, 255, 0
+"#,
+            &SettingsContext::new(),
+        )
+        .expect("definition parses");
+
+        let mut tune = Tune::from_definition(&definition);
+        tune.set_raw_at("alpha", 0, 7.0)
+            .expect("alpha has one cell");
+        let layout = layout_for_tune(&definition, &tune);
+
+        let spec = layout.variable("viaIndex").expect("viaIndex");
+        assert_eq!(spec.scale, Some(14.0));
+
+        let plain = layout.variable("plain").expect("plain");
+        assert_eq!(
+            plain.scale,
+            Some(8.0),
+            "a plain name still reads the scalar"
+        );
+    }
+
+    #[test]
+    fn a_one_cell_pc_variable_array_is_found_by_case_and_quotes() {
+        let definition = parse_str(
+            r#"
+[MegaTune]
+signature = "speeduino 202501"
+
+[Constants]
+nPages = 1
+pageSize = 64
+page = 1
+alpha = array, U08, 0, [1], "", 1, 0, 0, 255, 0
+viaPc = scalar, U08, 4, "", { arrayValue(array.gamma, 0) + alpha[0] }, 0, 0, 255, 0
+
+[PcVariables]
+gamma = array, U08, [1], "", 1, 0, 0, 255, 0
+"#,
+            &SettingsContext::new(),
+        )
+        .expect("definition parses");
+        let msq = Msq::parse(
+            r#"<msq>
+    <versionInfo fileFormat="5.0" nPages="1" signature="speeduino 202501"/>
+    <page>
+        <pcVariable name="GAMMA">"7"</pcVariable>
+    </page>
+    <page number="0" size="64">
+        <constant name="alpha">7</constant>
+        <constant name="viaPc">21</constant>
+    </page>
+</msq>"#
+                .as_bytes(),
+        )
+        .expect("msq parses");
+
+        let values = collect_file_values(&msq, &definition);
+        assert_eq!(values.arrays.get("gamma"), Some(&vec![7.0]));
+
+        let loaded = load(&msq, &definition);
+        // Both element forms read 7, so the scale is 14. User 21 is raw 1.5,
+        // which an integer U08 stores as 2.
+        assert_eq!(loaded.tune.raw_at("viaPc", 0).expect("viaPc"), 2.0);
+    }
+
+    #[test]
+    fn a_non_finite_one_cell_file_array_does_not_feed_element_lookups() {
+        let definition = parse_str(
+            r#"
+[MegaTune]
+signature = "speeduino 202501"
+
+[Constants]
+nPages = 1
+pageSize = 64
+page = 1
+alpha = array, U08, 0, [1], "", 1, 0, 0, 255, 0
+viaIndex = scalar, U08, 4, "", { alpha[0] * 2 }, 0, 0, 255, 0
+"#,
+            &SettingsContext::new(),
+        )
+        .expect("definition parses");
+        let msq = Msq::parse(
+            r#"<msq>
+    <versionInfo fileFormat="5.0" nPages="1" signature="speeduino 202501"/>
+    <page number="0" size="64">
+        <constant name="alpha">NaN</constant>
+        <constant name="viaIndex">10</constant>
+    </page>
+</msq>"#
+                .as_bytes(),
+        )
+        .expect("msq parses");
+
+        let values = collect_file_values(&msq, &definition);
+        assert!(!values.arrays.contains_key("alpha"));
+        assert!(!values.constants.contains_key("alpha"));
+
+        let loaded = load(&msq, &definition);
+        assert_eq!(
+            loaded.tune.raw_at("viaIndex", 0).expect("viaIndex"),
+            0.0,
+            "an unresolved scale leaves the definition default"
+        );
+    }
+
+    #[test]
+    fn a_non_finite_one_cell_tune_array_does_not_feed_element_lookups() {
+        let definition = parse_str(
+            r#"
+[MegaTune]
+signature = "speeduino 202501"
+
+[Constants]
+nPages = 1
+pageSize = 64
+page = 1
+alpha = array, U08, 0, [1], "", 1, 0, 0, 255, 0
+viaIndex = scalar, U08, 4, "", { alpha[0] * 2 }, 0, 0, 255, 0
+"#,
+            &SettingsContext::new(),
+        )
+        .expect("definition parses");
+
+        let mut tune = Tune::from_definition(&definition);
+        tune.set_raw_at("alpha", 0, f64::NAN)
+            .expect("alpha has one cell");
+        let layout = layout_for_tune(&definition, &tune);
+
+        let spec = layout.variable("viaIndex").expect("viaIndex");
+        assert_eq!(
+            spec.scale, None,
+            "an unresolved element scale stays symbolic"
+        );
+    }
+
+    #[test]
+    fn a_non_finite_file_array_token_keeps_the_array_out_of_lookups() {
+        let definition = parse_str(
+            r#"
+[MegaTune]
+signature = "speeduino 202501"
+
+[Constants]
+nPages = 1
+pageSize = 64
+page = 1
+alpha = array, U08, 0, [2], "", 1, 0, 0, 255, 0
+viaIndex = scalar, U08, 4, "", { alpha[0] * 2 }, 0, 0, 255, 0
+"#,
+            &SettingsContext::new(),
+        )
+        .expect("definition parses");
+        let msq = Msq::parse(
+            r#"<msq>
+    <versionInfo fileFormat="5.0" nPages="1" signature="speeduino 202501"/>
+    <page number="0" size="64">
+        <constant name="alpha">7 NaN</constant>
+    </page>
+</msq>"#
+                .as_bytes(),
+        )
+        .expect("msq parses");
+
+        let values = collect_file_values(&msq, &definition);
+        assert!(!values.arrays.contains_key("alpha"));
+    }
+
+    #[test]
+    fn a_non_finite_tune_array_cell_keeps_the_array_out_of_lookups() {
+        let definition = parse_str(
+            r#"
+[MegaTune]
+signature = "speeduino 202501"
+
+[Constants]
+nPages = 1
+pageSize = 64
+page = 1
+alpha = array, U08, 0, [2], "", 1, 0, 0, 255, 0
+viaIndex = scalar, U08, 4, "", { alpha[0] * 2 }, 0, 0, 255, 0
+"#,
+            &SettingsContext::new(),
+        )
+        .expect("definition parses");
+
+        let mut tune = Tune::from_definition(&definition);
+        tune.set_raw_at("alpha", 1, f64::NAN)
+            .expect("alpha has two cells");
+        let layout = layout_for_tune(&definition, &tune);
+
+        let spec = layout.variable("viaIndex").expect("viaIndex");
+        assert_eq!(spec.scale, None, "a non-finite cell must not feed a scale");
     }
 
     /// The page bytes the chained fixture's constants decode to.
