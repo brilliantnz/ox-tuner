@@ -29,7 +29,14 @@ repository = "https://github.com/brilliantnz/ox-tuner"
 # features says so locally; the version lives here, once.
 criterion = "0.8.2"
 crossfire = "3.1.23"
-gpui-kit = { version = "=0.11.0", features = ["gpui-fast"] }
+# GPUI Fast is the backend, so the defaults are off: 0.12 made upstream GPUI a
+# default feature and a Fast build does not need it compiled beside it.
+gpui-kit = { version = "=0.12.0", default-features = false, features = [
+  "assets",
+  "component",
+  "gpui-fast",
+  "x11",
+] }
 postcard = "1.2.0"
 proptest = "1.12.0"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -130,6 +137,5 @@ gpui-fast-windows = { opt-level = 3 }
 gpui-kit = { opt-level = 3 }
 gpui-kit-assets = { opt-level = 3 }
 gpui-component = { opt-level = 3 }
-rustybuzz = { opt-level = 3 }
 taffy = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
