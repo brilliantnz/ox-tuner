@@ -1,6 +1,6 @@
 ---
 name: oxtuner-update-gpui
-description: 'Update the gpui-kit stack in Ox Tuner to a requested version or to latest. Use when the user says "update gpui", "bump gpui-kit to 0.11.0", "use oxtuner-update-gpui to latest", or asks to adopt a gpui-kit release. Covers release-note and breaking-change triage, the exact workspace pin, Cargo.lock and one-GPUI verification, porting upstream fixes into the vendored dock/tab widgets in oxtuner-ui, theme-schema alignment, the version sweep across text and comments, the full cross-platform check set, and the Rust review/PR loop.'
+description: 'Update the gpui-kit stack in Ox Tuner to a requested version or to latest. Use when the user says "update gpui", "bump gpui-kit to 0.11.0", "use oxtuner-update-gpui to latest", or asks to adopt a gpui-kit release. Covers release-note and breaking-change triage, the exact workspace pin, Cargo.lock and one-GPUI verification, porting upstream fixes into widgets vendored in oxtuner-ui, theme-schema alignment, the version sweep across text and comments, the full cross-platform check set, and the Rust review/PR loop.'
 ---
 
 # Ox Tuner: update gpui-kit
@@ -73,10 +73,58 @@ Categorise the notes before editing:
 | Breaking changes | Find every affected call site in the workspace and plan the migration. |
 | New APIs | Only adopt when the app needs them; do not add unused surface. |
 | Behavior changes (no API break) | Verify the affected screens and update any text that records the old behavior. |
-| Fixes in `dock`, `tabs`, `tab`, `DockSkin` | Candidate ports into `crates/oxtuner-ui` (step 4). |
+| Fixes or new features in vendored components | Identify every candidate port for `crates/oxtuner-ui`, explain it to the user, and ask before adopting it (step 4). |
 | Fixes in components we use | Verify the app benefits; add a regression test if the fix changes our behavior. |
 | Dependencies | Note the new `gpui-pre` / `gpui-fast` snapshots and any new default features. |
 | Skills / version references | Refresh the installed skills with `npx skills@latest update` and sweep the current-version text. |
+
+### Decide on vendored upstream fixes and features
+
+After reading the release notes and exact PR/diff for an item that targets a
+component vendored under `crates/oxtuner-ui`, classify it as a bug fix or a new
+feature. Discover the current vendored set from repository files rather than
+assuming it contains only one kind of widget: read `NOTICE`, search vendored
+headers, and map each upstream component to its local module.
+
+Do not port or reject an item silently. Ask the user before changing a vendored
+copy whenever the item can affect behavior or add upstream surface.
+
+Use `ask_user` with a separate decision for each substantive candidate. Include:
+
+- the upstream release and PR or source diff;
+- whether it is a bug fix or a new feature;
+- what upstream changed and why;
+- what it changes in `oxtuner-ui` if adopted;
+- the current behavior and deliberate adaptation in the vendored copy;
+- what will be preserved, such as the Ox Tuner skin, variant/pick callback,
+  plain-string chrome labels, or excluded upstream models;
+- whether a known skip or trade-off exists.
+
+Keep the explanation tied to observable behavior. Explain focus movement,
+drag/drop, overflow, sizing, frame borders or the relevant widget interaction,
+not only upstream function names. Do not imply that the item is already adopted
+before the user decides.
+
+If the user approves:
+
+- port the fix or feature and keep the vendored module's Ox Tuner purpose;
+- preserve Ox Tuner-owned adaptations instead of replacing them with upstream
+  defaults;
+- add or update focused tests for the adopted behavior;
+- record the item and the approved scope in `NOTICE`;
+- report any intentionally omitted upstream behavior that has to stay out.
+
+If the user declines:
+
+- keep the current vendored behavior;
+- do not add a hidden workaround or partial implementation;
+- record the declined item in `NOTICE` only when it is likely to recur in later
+  upgrades; include that it was explicitly not adopted.
+
+If there are multiple candidates, a multi-select decision is acceptable, but
+only after the prompt for each item gives enough context to make an informed
+choice. Never bulk-adopt upstream features merely because they appear in the
+same release.
 
 ### Refresh the installed gpui-kit skills
 
@@ -165,8 +213,9 @@ areas that usually change:
   (`src/app/window.rs`, `src/layout/titlebar.rs`), theme installation
   (`src/theme.rs`), settings and dialogs (`src/settings/`), layout and
   scrolling (`src/layout/`), keybindings (`src/app/shortcuts.rs`).
-- `crates/oxtuner-ui`: chart/curve/table/indicator widgets and the vendored
-  dock/tabs. UI tests and the frame-budget tests are the contract for these.
+- `crates/oxtuner-ui`: chart/curve/table/indicator widgets and any components
+  vendored from gpui-component. UI tests and the frame-budget tests are the
+  contract for these.
 - GPUI API migrations: renamed imports/methods, `IntoElement` blanket impls,
   `Path` generics, `WindowBounds`/`Bounds` signatures, runtime `Element`
   changes, `FillOptions`, focus and event APIs.
@@ -178,14 +227,17 @@ workaround.
 
 ## 4. Port upstream fixes into the vendored widgets
 
-`crates/oxtuner-ui` owns a vendored copy of the dock skin and tab bar so the
-workspace owns its chrome. The copy must follow upstream fixes without becoming
-a fork:
+`crates/oxtuner-ui` may contain source copies of gpui-component widgets whose
+chrome or behavior the workspace owns. The copies must follow approved upstream
+fixes and features without becoming a fork:
 
-- Vendored files: `src/dock/{mod,panel,tab_panel,dock,invalid_panel}.rs` and
-  `src/tabs/{mod,tab,tab_bar}.rs`.
-- Read `crates/oxtuner-ui/NOTICE` first: it records the base version, the
-  ported fixes and the deliberately skipped features.
+- Read `crates/oxtuner-ui/NOTICE` first: it records vendored components, base
+  versions, ported fixes and deliberately skipped features.
+- Discover all vendored files before planning. Start with headers containing
+  `Vendored from gpui-component` and the component index maintained by
+  `NOTICE`; do not hard-code only the currently known dock/tab paths.
+- For each vendored file, map its upstream component and counterpart in the
+  installed `gpui-component` source.
 - After the bump, read the now-installed `gpui-component` version from
   `Cargo.lock` / `cargo tree -p oxtuner-ui | rg gpui-component`. The vendored
   base recorded in the headers and `NOTICE` must match that installed version
@@ -200,20 +252,17 @@ a fork:
   ```
 
   Then diff each vendored file against its upstream counterpart, and read the
-  release-note PRs that touch `dock`/`tabs` directly. A file-by-file diff
-  against the recorded base version is more useful than against the new one
-  alone, because our copy carries adaptations; the finished copy, however, is
-  based on the installed version.
+  release-note PRs that touch any vendored component directly. A file-by-file
+  diff against the recorded base version is more useful than against the new
+  one alone, because our copy carries adaptations; the finished copy, however,
+  is based on the installed version.
 
-Port what the app actually uses: layout, tab rendering, drag/drop, panel
-frames, icon sizing, focus and keyboard behavior where the vendored copy has a
-matching concept. Skip features that are out of scope for this app (the
-left-to-right-only shell, the roving tab focus model, app-owned bottom panels)
-and record each skip in `NOTICE` with the reason instead of silently dropping
-it. If the upstream diff is small, port the relevant changes; if it is large,
-rebase the file on the installed source and re-apply our adaptations (imports
-from `gpui_kit`, `crate::dock`/`crate::tabs` module paths, the skin-driven
-variant and pick callback, plain-string chrome labels).
+Port only behavior the app uses or a feature the user approves. Skip features
+that are out of scope and record each skip in `NOTICE` with the reason instead
+of silently dropping it. If the upstream diff is small, port the relevant
+changes; if it is large, rebase the file on the installed source and re-apply
+the Ox Tuner adaptations (gpui-kit imports, local module paths, custom skin,
+callbacks and chrome labels).
 
 Update, in the same change:
 
@@ -222,6 +271,24 @@ Update, in the same change:
 - `crates/oxtuner-ui/NOTICE` (installed version, date, ported PRs/fixes, skips);
 - any comment that names a component version, so it follows the installed one;
 - the vendored modules' tests, and the `oxtuner-ui` frame-budget tests.
+
+Before treating a vendored-component release-note item as part of the update,
+follow the user-decision procedure above. A release upgrade alone does not
+authorize changing vendored behavior. The final implementation must preserve
+the vendored copy's purpose:
+
+- keep the Ox Tuner skin and chrome conventions;
+- keep vendored module paths and Ox Tuner-owned callbacks;
+- preserve excluded upstream models and behavior unless the user explicitly
+  approves a new model;
+- prefer a focused upstream port over wholesale replacement; rebase only when
+  the accumulated upstream diff is otherwise unmanageable.
+
+For every adopted feature or fix, explain before implementation how upstream
+behavior differs from the current vendored behavior and which Ox Tuner-owned
+pieces remain unchanged. The prompt may be the only place this explanation is
+expected, but it must remain actionable: do not ask for permission with only a
+release title or PR number.
 
 Do not re-vendor wholesale unless the upstream diff is unmanageably large; the
 crate's contract is "close to upstream" so a later upgrade can keep diffing.
@@ -357,7 +424,10 @@ Final report to the user:
 - old → new `gpui-kit` version and the resolved `gpui-pre`/`gpui-fast` snapshots;
 - every breaking change from the notes and how it was handled;
 - new APIs adopted (and why) or deliberately not adopted;
-- each vendored fix ported into `oxtuner-ui`, each skip with its reason;
+- each vendored fix or feature requested from/upstream, whether the user
+  approved or declined, and why;
+- each vendored fix ported into `oxtuner-ui`, each skip with its reason, and
+  the Ox Tuner-owned behavior preserved after the port;
 - theme tokens/schema changes;
 - text and comments updated;
 - checks run and their results, plus any benchmark deltas;
