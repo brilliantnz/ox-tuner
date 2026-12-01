@@ -1,4 +1,4 @@
-// Vendored from gpui-component 0.9.0; migrated to 0.11.0 (Apache-2.0).
+// Vendored from gpui-component 0.9.0; migrated to 0.12.0 (Apache-2.0).
 // See NOTICE in this crate.
 
 #![expect(

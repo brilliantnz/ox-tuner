@@ -1,4 +1,4 @@
-// Vendored from gpui-component 0.9.0; migrated to 0.11.0 (Apache-2.0).
+// Vendored from gpui-component 0.9.0; migrated to 0.12.0 (Apache-2.0).
 // See NOTICE in this crate.
 
 //! The appearance of a tab group.
@@ -31,8 +31,8 @@ use gpui_kit::component::{
 use gpui_kit::{
     Anchor, AnyElement, AnyView, App, AppContext as _, Context, Div, Empty,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    Stateful, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    Stateful, StatefulInteractiveElement as _, StyleRefinement, Styled as _, TestSupportExt as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::dock::{
@@ -435,6 +435,8 @@ impl TabGroupSkin {
         let drag = tab_drag(group, ix, cx);
 
         h_flex()
+            .id("tab-title")
+            .test_support()
             .justify_between()
             .h(px(30.))
             .py_2()
@@ -487,6 +489,25 @@ impl TabGroupSkin {
                     .child(self.render_toolbar(group, window, cx))
                     .children(right_button),
             )
+            // The title row stands in for the tab strip, so a tab dropped on
+            // it joins the group, as it would on the group's content. Its own
+            // panel dropped back is ignored by base.
+            .when(group.is_droppable(), |this| {
+                this.drag_over::<DragPanel>(|this, _, _, cx| this.bg(cx.theme().tokens.drop_target))
+                    .on_drop({
+                        let group = group.clone();
+                        move |drag: &DragPanel, window, cx| {
+                            group.drop_panel(drag.clone(), None, true, window, cx);
+                        }
+                    })
+                    .drag_over::<AnyDrag>(|this, _, _, cx| this.bg(cx.theme().tokens.drop_target))
+                    .on_drop({
+                        let group = group.clone();
+                        move |item: &AnyDrag, window, cx| {
+                            group.drop_item(item.clone(), None, window, cx);
+                        }
+                    })
+            })
             .into_any_element()
     }
 
@@ -891,5 +912,132 @@ impl TabGroupRenderer for TabGroupSkin {
                 .h(height)
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
+        TestAppContext, Window, div,
+    };
+
+    use super::*;
+    use crate::dock::{DockArea, DockLayout, DockSkin, Panel, PanelEvent, panel_handle};
+
+    /// A panel with nothing but a name, for a layout that only moves it.
+    struct Probe {
+        focus_handle: FocusHandle,
+    }
+
+    impl Probe {
+        fn new(cx: &mut App) -> Entity<Self> {
+            cx.new(|cx| Self {
+                focus_handle: cx.focus_handle(),
+            })
+        }
+    }
+
+    impl gpui_kit::base::dock::Panel for Probe {
+        fn panel_name(&self) -> &'static str {
+            "Probe"
+        }
+    }
+
+    impl Panel for Probe {}
+
+    impl EventEmitter<PanelEvent> for Probe {}
+
+    impl Focusable for Probe {
+        fn focus_handle(&self, _: &App) -> FocusHandle {
+            self.focus_handle.clone()
+        }
+    }
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+            div().size_full()
+        }
+    }
+
+    struct Host {
+        area: Entity<DockArea>,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+            div().size_full().child(self.area.clone())
+        }
+    }
+
+    /// A group showing one panel draws a title row instead of a tab strip, and
+    /// that row takes a dropped tab like the strip does.
+    #[gpui_kit::test]
+    fn a_tab_dropped_on_a_one_panel_title_row_joins_that_group(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+
+        let slot: Rc<RefCell<Option<Entity<DockArea>>>> = Rc::default();
+        let slot_for_build = Rc::clone(&slot);
+        let (_, cx) = cx.add_window_view(move |window, cx| {
+            let (area, _skin) = DockSkin::dock_area("droppable-title", None, window, cx);
+            slot_for_build.borrow_mut().replace(area.clone());
+
+            Host { area }
+        });
+
+        let area = slot
+            .borrow_mut()
+            .take()
+            .expect("the window built the dock area");
+        let (left_id, right_id) = cx.update(|window, cx| {
+            let left = panel_handle(Probe::new(cx));
+            let right = panel_handle(Probe::new(cx));
+            let ids = (left.panel_id(cx), right.panel_id(cx));
+
+            let layout = DockLayout::h_split()
+                .child(DockLayout::tabs().panel_view(left, cx), None)
+                .child(DockLayout::tabs().panel_view(right, cx), None);
+            area.update(cx, |area, cx| area.set_center(layout, window, cx));
+
+            ids
+        });
+
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+
+        let titles = cx.update(|window, _| window.find_all("tab-title"));
+        assert_eq!(
+            titles.len(),
+            2,
+            "each one-panel group draws a title row, not a tab strip"
+        );
+
+        // Grab the left title well inside it and release on the right one,
+        // clear of its toolbar.
+        let from = titles[0].bounds().center();
+        let to = titles[1].bounds().center();
+        cx.update(|window, cx| window.drag(from, to, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+
+        let (left_group, right_group) = cx.update(|_, cx| {
+            let tree = area
+                .read(cx)
+                .layout(DockPlacement::Center)
+                .expect("the center region is installed");
+
+            (
+                tree.find_panel_node(left_id),
+                tree.find_panel_node(right_id),
+            )
+        });
+
+        assert_eq!(
+            left_group, right_group,
+            "the panel joins the group whose title row it was dropped on"
+        );
     }
 }
