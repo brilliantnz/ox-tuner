@@ -5,15 +5,15 @@
       "source": "longbridge/gpui-kit",
       "sourceType": "github",
       "skillPath": "skills/gpui-kit/SKILL.md",
-      "computedHash": "f7b8b0e4a1f70e649a38720c04374a5a4bd597ba9cd6e2bc7bb5c83504ed4812",
-      "commit": "390a485aba2e8ab92754a23b84eecedf4155b562"
+      "computedHash": "127a6c3e915eff2177e5414dddaaaaee0f42316d763bbb7cb7a7d2fd8ef3cbee",
+      "commit": "22961bedffd2dcb2b16576ad40def5327549a24e"
     },
     "gpui-kit-design-guides": {
       "source": "longbridge/gpui-kit",
       "sourceType": "github",
       "skillPath": "skills/gpui-kit-design-guides/SKILL.md",
-      "computedHash": "20d2e41da0baab7881683869cec2ddeea6fb01ce429a84eb6de968883d53e7ca",
-      "commit": "390a485aba2e8ab92754a23b84eecedf4155b562"
+      "computedHash": "2c1e75bcbaee18aea9908aed7799c5c6eb00b37127b7cec2d9f99bbffe3df3ea",
+      "commit": "22961bedffd2dcb2b16576ad40def5327549a24e"
     },
     "rust-best-practices": {
       "source": "morganlinton/BeautifulRust",

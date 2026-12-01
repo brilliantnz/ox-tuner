@@ -2,16 +2,27 @@ oxtuner-ui vendors the dock skin and the tab bar from gpui-component.
 
   Source: gpui-component 0.9.0 (https://github.com/longbridge/gpui-kit),
           with the 0.9.1 icon-only tab width fix (#3792) ported into
-          src/tabs/tab.rs, and migrated to gpui-component 0.11.0
+          src/tabs/tab.rs, and migrated to gpui-component 0.12.0
   Files:  src/dock/{mod,panel,tab_panel,dock,invalid_panel}.rs
           src/tabs/{mod,tab,tab_bar}.rs
   License: Apache License 2.0, see LICENSE-APACHE beside this file.
 
-The vendored code was re-checked against gpui-component 0.11.0 (27 Nov 2026).
-The 0.11.0 changes that reach this copy were applied: the upstream GPUI blanket
-`IntoElement` impl replaced the local impl on the resize tracker, and the
-folder-tab path now uses a bare `PathBuilder::fill()` because the removed
-`FillOptions::tolerance` builder has no replacement in the new path API.
+The vendored code was re-checked against gpui-component 0.12.0 (1 Dec 2026).
+The 0.12.0 changes that reach this copy were applied: a tab dropped on a
+one-panel group's title row joins that group (#4198), and the tab bar takes a
+per-tab context menu whose builder receives the clicked tab's index (#4138).
+The empty part of the tab strip already accepts a dropped tab in this
+left-to-right copy, the shape #4214 gives it upstream, because the vendored
+strip dropped the right-to-left wrapper. The menu, dialog, table and chart
+changes in 0.12.0 live in gpui-component itself, which is consumed unmodified.
+The one-panel title row also opts into `test_support()`, so the drop-target
+test can find the two rows a split draws.
+
+When the pin moved to gpui-component 0.11.0 (27 Nov 2026), the changes that
+reached this copy were applied: the upstream GPUI blanket `IntoElement` impl
+replaced the local impl on the resize tracker, and the folder-tab path uses a
+bare `PathBuilder::fill()` because the removed `FillOptions::tolerance` builder
+has no replacement in the new path API.
 `DockSkin::set_split_divider_line_visible` was not taken: the component exposes
 the line-less renderer only as a crate-private function, and the app's docks
 keep the resting hairline.

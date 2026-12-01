@@ -18,15 +18,30 @@ name = "model"
 harness = false
 
 [dependencies]
-# `x11` is a default feature of gpui-kit 0.11; this crate disables the defaults,
-# so it asks for the Linux backend explicitly.
-gpui-kit = { workspace = true, default-features = false, features = ["assets", "component", "x11"] }
+# `x11` is a default feature of gpui-kit; this crate disables the defaults, so
+# it asks for the Linux backend explicitly. `gpui-fast` is repeated here so the
+# crate keeps the workspace's backend even when its own feature list is read on
+# its own.
+gpui-kit = { workspace = true, default-features = false, features = [
+  "assets",
+  "component",
+  "gpui-fast",
+  "x11",
+] }
 oxtuner-core.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
-gpui-kit = { workspace = true, default-features = false, features = ["test-support"] }
+# Test builds union these with the dependency entry; repeating them keeps the
+# backend explicit when the dev graph is read on its own.
+gpui-kit = { workspace = true, default-features = false, features = [
+  "assets",
+  "component",
+  "gpui-fast",
+  "test-support",
+  "x11",
+] }
 oxtuner-ini.workspace = true
 
 [lints]
