@@ -35,6 +35,25 @@ stored as bounded `Diagnostic` values on the resulting definition. Unmodeled
 sections remain available as unsupported data rather than being treated as
 parse failures.
 
+## Public types and ownership
+
+Every parse entry point returns an owned `Definition`; no parsed value borrows
+from the input text, so a definition can outlive its source and be shared
+between threads through `Arc`. The caller owns the text and supplies both the
+`SettingsContext` (`#if` feature flags) and, when needed, the `#include`
+resolver.
+
+`Definition` derives `Serialize`/`Deserialize` and is the only cached product.
+`PARSER_VERSION` is its pinned cache key; derived caches are disposable, so a
+parser change deletes the cache folder instead of adding a version gate.
+`Arc<[BitOption]>` shares option tables between entries, and
+`Number::Expression` keeps a presentation value symbolic when it cannot be
+folded exactly. Neither borrows from the source.
+
+Diagnostics are owned values bounded by `MAX_DIAGNOSTICS`. A recoverable problem
+carries the source file and line when they are known; a structural failure is
+an `IniError`. Unknown sections stay in `Definition::unsupported` as data.
+
 ## Where to look
 
 `src/source.rs`, `src/preprocess.rs`, and `src/settings.rs` cover the first two
