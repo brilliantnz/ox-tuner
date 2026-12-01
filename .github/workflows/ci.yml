@@ -3,8 +3,9 @@ name: CI
 # CI is split in two halves.
 #
 # This half runs on a Linux runner: format, cargo-deny, Clippy, the workspace
-# tests, and the two short fuzz runs. It answers every pull request and every
-# push to `main`.
+# tests, and the short fuzz runs. It answers every pull request and every
+# push to `main`; a docs-only change skips the Rust jobs through the `scope`
+# job below, which still reports success for their required contexts.
 #
 # The other half lives in `platforms.yml`: Windows and macOS. Standard runners
 # are free for a public repository, so it also runs on every pull request, as
@@ -74,6 +75,97 @@ jobs:
     steps:
       - run: echo "CI gate passed for ${{ github.event_name }}"
 
+  # Whether the change can affect what the Rust jobs build or test. A docs-only
+  # change skips them; a job skipped by a condition reports success, so the
+  # required contexts still pass without paying for a full build. The workflow
+  # itself is never filtered by path, because a skipped workflow leaves its
+  # required contexts pending.
+  #
+  # Anything not named below counts as documentation, agent guidance or editor
+  # state. A manual run, an unknown event, a missing base or a failed diff runs
+  # everything.
+  scope:
+    name: scope
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CI_REF }}
+          # The base commit and the checked-out commit must share history for
+          # the diff below to name every changed file.
+          fetch-depth: 0
+
+      - name: Classify the changed paths
+        id: classify
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: >-
+            ${{ github.event_name == 'pull_request' && github.base_ref
+            || github.event_name == 'pull_request_review' && github.event.pull_request.base.ref
+            || '' }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+
+          run_all() {
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "$1"
+            exit 0
+          }
+
+          case "$EVENT" in
+            workflow_dispatch|issue_comment)
+              run_all "manual run"
+              ;;
+          esac
+
+          case "$EVENT" in
+            pull_request|pull_request_review)
+              if [ -z "$BASE_REF" ]; then
+                run_all "no base ref"
+              fi
+              if ! git fetch --depth=1 --no-tags origin "$BASE_REF" 2>/dev/null; then
+                run_all "cannot fetch the base"
+              fi
+              base=FETCH_HEAD
+              ;;
+            push)
+              # The previous tip of the branch, so a multi-commit push is
+              # compared against where it started instead of only its last
+              # commit.
+              base="$BEFORE"
+              if [ "$base" = "0000000000000000000000000000000000000000" ]; then
+                run_all "new branch"
+              fi
+              if ! git fetch --depth=1 --no-tags origin "$base" 2>/dev/null; then
+                run_all "cannot fetch the previous tip"
+              fi
+              base=FETCH_HEAD
+              ;;
+            *)
+              run_all "unknown event"
+              ;;
+          esac
+
+          changed="$RUNNER_TEMP/changed.txt"
+          if ! git diff --name-only "$base" HEAD > "$changed"; then
+            run_all "cannot diff"
+          fi
+          cat "$changed"
+
+          # Build inputs, dependency pins, toolchain, CI and the embedded
+          # locales. Everything else is documentation or developer tooling.
+          if grep -qE '^(crates/|locales/|\.github/|\.cargo/|\.config/|Cargo\.toml$|Cargo\.lock$|rust-toolchain|rustfmt\.toml$|\.gitattributes$|deny\.toml$|clippy\.toml$|bacon\.toml$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.oxfmtrc\.json$)' "$changed"; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # The three fast checks. None of them compiles Rust, so each is a short job
   # and the three run side by side.
   #
@@ -83,8 +175,8 @@ jobs:
   # block a merge.
   fmt:
     name: fmt (rust)
-    needs: gate
-    if: github.event_name != 'pull_request_review'
+    needs: [gate, scope]
+    if: github.event_name != 'pull_request_review' && needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -126,8 +218,8 @@ jobs:
 
   deny:
     name: deny (licenses, advisories, bans, sources)
-    needs: gate
-    if: github.event_name != 'pull_request_review'
+    needs: [gate, scope]
+    if: github.event_name != 'pull_request_review' && needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -141,8 +233,8 @@ jobs:
   # is compiled once.
   checks:
     name: clippy + tests (linux)
-    needs: gate
-    if: github.event_name != 'pull_request_review'
+    needs: [gate, scope]
+    if: github.event_name != 'pull_request_review' && needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -183,8 +275,8 @@ jobs:
   # plus one cached build.
   fuzz:
     name: fuzz (${{ matrix.target }})
-    needs: gate
-    if: github.event_name != 'pull_request_review'
+    needs: [gate, scope]
+    if: github.event_name != 'pull_request_review' && needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -326,6 +418,23 @@ jobs:
             cargo +nightly fuzz run --target x86_64-unknown-linux-gnu "${{ matrix.target }}" -- -max_total_time=60 -max_len=65536
           fi
 
+  # One required context for the whole fuzz matrix, so adding or removing a
+  # target is a workflow-only change. The ruleset requires this job instead of
+  # every leg; a skipped run (an approval, a docs-only change) passes, and any
+  # failed leg fails the gate.
+  fuzz_gate:
+    name: fuzz (parsers, quick)
+    needs: [gate, scope, fuzz]
+    if: always() && needs.gate.result == 'success' && needs.scope.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every fuzz target passed
+        if: needs.fuzz.result != 'success' && needs.fuzz.result != 'skipped'
+        run: |
+          echo "fuzz result: ${{ needs.fuzz.result }}"
+          exit 1
+
   # The second half. This job owns no runner of its own: it hands the work
   # to `platforms.yml`.
   #
@@ -335,9 +444,10 @@ jobs:
   # platform run; a scoped-out fuzz job counts as passed.
   platforms:
     name: platforms (windows, macos)
-    needs: [fmt, fmt_nonrust, deny, checks, fuzz]
+    needs: [gate, scope, fmt, fmt_nonrust, deny, checks, fuzz]
     if: >-
       always() &&
+      needs.scope.outputs.code == 'true' &&
       ((github.event_name == 'pull_request_review' &&
       github.event.review.state == 'approved' &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association) &&
