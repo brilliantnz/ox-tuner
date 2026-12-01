@@ -1,5 +1,5 @@
 // Vendored from gpui-component 0.9.0, with the 0.9.1 icon-width fix ported;
-// migrated to 0.11.0 (Apache-2.0). See NOTICE in this crate.
+// migrated to 0.12.0 (Apache-2.0). See NOTICE in this crate.
 
 use std::{rc::Rc, time::Duration};
 

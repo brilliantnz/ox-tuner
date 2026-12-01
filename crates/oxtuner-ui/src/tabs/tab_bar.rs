@@ -1,20 +1,20 @@
-// Vendored from gpui-component 0.9.0; migrated to 0.11.0 (Apache-2.0).
+// Vendored from gpui-component 0.9.0; migrated to 0.12.0 (Apache-2.0).
 // See NOTICE in this crate.
 
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::base::spring;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::{ScrollableMask, Scrollbar, ScrollbarMode};
 use gpui_kit::component::{
     ActiveTheme, ElementExt, Icon, InteractiveElementExt as _, Selectable, Sizable, Size,
     StyledExt, h_flex,
 };
 use gpui_kit::{
-    Anchor, AnyElement, App, Background, Bounds, ClickEvent, Edges, ElementId, Entity, EntityId,
-    InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div, point,
+    Anchor, AnyElement, App, Background, Bounds, ClickEvent, Context, Edges, ElementId, Entity,
+    EntityId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div, point,
     prelude::FluentBuilder as _, px,
 };
 
@@ -57,6 +57,10 @@ impl TabIndicatorBounds {
     }
 }
 
+/// Builds a tab's context menu, given the tab's index.
+type TabContextMenu =
+    dyn Fn(usize, PopupMenu, &mut Window, &mut Context<'_, PopupMenu>) -> PopupMenu;
+
 /// A TabBar element that contains multiple [`Tab`] items.
 #[derive(IntoElement)]
 pub struct TabBar {
@@ -74,6 +78,7 @@ pub struct TabBar {
     menu: bool,
     max_width: Option<Pixels>,
     on_click: Option<Rc<dyn Fn(&usize, &mut Window, &mut App) + 'static>>,
+    context_menu: Option<Rc<TabContextMenu>>,
 }
 
 impl TabBar {
@@ -93,6 +98,7 @@ impl TabBar {
             last_empty_space: div().w_3().into_any_element(),
             selected_index: None,
             on_click: None,
+            context_menu: None,
             menu: false,
             max_width: None,
         }
@@ -208,6 +214,25 @@ impl TabBar {
         F: Fn(&usize, &mut Window, &mut App) + 'static,
     {
         self.on_click = Some(Rc::new(on_click));
+        self
+    }
+
+    /// Set a context menu for the tabs, shown when one is right-clicked (or
+    /// long-pressed); the builder receives the index of that tab, so its
+    /// items (Close, Close Others, Close to the Right, ...) act on it.
+    ///
+    /// `ix` is the tab's position among the children handed to the bar
+    /// (the dock hands it only visible panels, so a dock caller maps it
+    /// back through its visible list before acting on dock state).
+    ///
+    /// A [`Tab`] handed to the bar cannot carry a menu of its own, as the bar
+    /// takes each child as a `Tab`; this is the per-tab menu editors and
+    /// browsers put on their tabs.
+    pub fn context_menu<F>(mut self, f: F) -> Self
+    where
+        F: Fn(usize, PopupMenu, &mut Window, &mut Context<'_, PopupMenu>) -> PopupMenu + 'static,
+    {
+        self.context_menu = Some(Rc::new(f));
         self
     }
 
@@ -589,6 +614,14 @@ impl RenderOnce for TabBar {
             // own `flex_grow` / `flex_basis` (e.g. `flex_1()`) must size it.
             let flex_grow = tab.style().flex_grow;
             let flex_basis = tab.style().flex_basis;
+            // The builder runs with the tab the pointer was over, so its items
+            // act on that tab alone.
+            let tab: AnyElement = match self.context_menu.clone() {
+                Some(build) => tab
+                    .context_menu(move |menu, window, cx| build(ix, menu, window, cx))
+                    .into_any_element(),
+                None => tab.into_any_element(),
+            };
 
             rendered_tabs.push(if let Some(ref rc) = bounds_rc {
                 let rc = Rc::clone(&rc);
@@ -660,7 +693,7 @@ impl RenderOnce for TabBar {
                     .child(tab)
                     .into_any_element()
             } else {
-                tab.into_any_element()
+                tab
             });
         }
 
@@ -952,5 +985,91 @@ impl TabReveal {
                 ..target
             })
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    use gpui_kit::{
+        Context, IntoElement, Modifiers, MouseButton, Render, Role, TestAppContext, Window, div,
+    };
+
+    use super::*;
+
+    /// A bar whose menu records the tab it was built for and the item picked.
+    struct Host {
+        built: Rc<RefCell<Vec<usize>>>,
+        picked: Rc<RefCell<Vec<usize>>>,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+            let built = Rc::clone(&self.built);
+            let picked = Rc::clone(&self.picked);
+
+            div().size_full().child(
+                TabBar::new("context-tabs")
+                    .children(["First", "Second", "Third"].map(Tab::from))
+                    .context_menu(move |ix, menu, _, _| {
+                        built.borrow_mut().push(ix);
+
+                        let picked = Rc::clone(&picked);
+                        menu.item(
+                            PopupMenuItem::new("Pick")
+                                .on_click(move |_, _, _| picked.borrow_mut().push(ix)),
+                        )
+                    }),
+            )
+        }
+    }
+
+    /// Right-clicking a tab builds its menu with that tab's index, so its
+    /// items act on the tab that was clicked.
+    #[gpui_kit::test]
+    fn a_right_clicked_tab_builds_its_menu_for_that_tab(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+
+        let built: Rc<RefCell<Vec<usize>>> = Rc::default();
+        let picked: Rc<RefCell<Vec<usize>>> = Rc::default();
+        let (_, cx) = cx.add_window_view({
+            let built = Rc::clone(&built);
+            let picked = Rc::clone(&picked);
+            move |_, _| Host { built, picked }
+        });
+
+        cx.update(|window, cx| window.render_frame(cx));
+        let press = cx.update(|window, _| window.find(1usize).bounds().center());
+
+        cx.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+
+        assert_eq!(
+            *built.borrow(),
+            [1],
+            "the menu is built for the tab under the pointer"
+        );
+
+        let item = cx.update(|window, _| {
+            window
+                .find_all_by_role(Role::MenuItem)
+                .into_iter()
+                .next()
+                .expect("the tab menu drew its item")
+                .bounds()
+                .center()
+        });
+        cx.simulate_click(item, Modifiers::default());
+        cx.run_until_parked();
+
+        assert_eq!(
+            *picked.borrow(),
+            [1],
+            "the item acts on the tab whose menu it came from"
+        );
     }
 }
