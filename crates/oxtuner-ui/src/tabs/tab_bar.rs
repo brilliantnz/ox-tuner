@@ -221,8 +221,9 @@ impl TabBar {
     /// long-pressed); the builder receives the index of that tab, so its
     /// items (Close, Close Others, Close to the Right, ...) act on it.
     ///
-    /// `ix` is the tab's position in the bar, which skips hidden panels; a
-    /// dock caller maps it back to the panel before acting on dock state.
+    /// `ix` is the tab's position among the children handed to the bar
+    /// (the dock hands it only visible panels, so a dock caller maps it
+    /// back through its visible list before acting on dock state).
     ///
     /// A [`Tab`] handed to the bar cannot carry a menu of its own, as the bar
     /// takes each child as a `Tab`; this is the per-tab menu editors and

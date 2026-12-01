@@ -33,7 +33,15 @@ tracing.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
-gpui-kit = { workspace = true, default-features = false, features = ["test-support"] }
+# Test builds union these with the dependency entry; repeating them keeps the
+# backend explicit when the dev graph is read on its own.
+gpui-kit = { workspace = true, default-features = false, features = [
+  "assets",
+  "component",
+  "gpui-fast",
+  "test-support",
+  "x11",
+] }
 oxtuner-ini.workspace = true
 
 [lints]

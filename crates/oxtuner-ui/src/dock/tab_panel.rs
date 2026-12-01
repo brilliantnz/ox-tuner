@@ -1009,16 +1009,14 @@ mod tests {
         cx.update(|window, cx| window.render_frame(cx));
 
         let titles = cx.update(|window, _| window.find_all("tab-title"));
-        assert_eq!(
-            titles.len(),
-            2,
-            "each one-panel group draws a title row, not a tab strip"
-        );
+        let [left, right] = titles.as_slice() else {
+            panic!("each one-panel group draws a title row, not a tab strip");
+        };
 
         // Grab the left title well inside it and release on the right one,
         // clear of its toolbar.
-        let from = titles[0].bounds().center();
-        let to = titles[1].bounds().center();
+        let from = left.bounds().center();
+        let to = right.bounds().center();
         cx.update(|window, cx| window.drag(from, to, cx));
         cx.run_until_parked();
         cx.update(|window, cx| window.render_frame(cx));
