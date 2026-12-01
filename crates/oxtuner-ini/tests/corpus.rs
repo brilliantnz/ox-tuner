@@ -13,10 +13,11 @@
     reason = "the integration test prints a readable report for the developer running it"
 )]
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use oxtuner_ini::{Definition, SettingsContext, Severity, parse_bytes};
+
+mod common;
 
 /// One corpus file and the facts this suite pins.
 struct Corpus {
@@ -80,22 +81,6 @@ fn read(name: &str) -> Option<(String, Vec<u8>)> {
 
 /// The diagnostics as `severity|code|count`, sorted, so a changed message does
 /// not churn the snapshot while a new or missing code does.
-fn diagnostic_report(definition: &Definition) -> String {
-    let mut counts: BTreeMap<(&str, Severity), usize> = BTreeMap::new();
-    for diagnostic in &definition.diagnostics {
-        *counts
-            .entry((diagnostic.code.as_ref(), diagnostic.severity))
-            .or_default() += 1;
-    }
-
-    let mut lines: Vec<String> = counts
-        .into_iter()
-        .map(|((code, severity), count)| format!("{}|{code}|{count}", severity.as_str()))
-        .collect();
-    lines.sort();
-    lines.join("\n")
-}
-
 fn report(name: &str, definition: &Definition) -> String {
     let mut lines = vec![
         format!("signature|{}", definition.signature),
@@ -122,7 +107,7 @@ fn report(name: &str, definition: &Definition) -> String {
         format!("coverage|{:.2}", definition.coverage.percent()),
         format!("diagnostics|{}", definition.diagnostics.len()),
     ];
-    lines.push(diagnostic_report(definition));
+    lines.push(common::diagnostic_report(definition));
 
     println!("\n== {name} ==");
     for line in &lines {

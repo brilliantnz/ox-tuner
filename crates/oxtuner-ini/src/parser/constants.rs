@@ -129,6 +129,15 @@ impl Cursor {
         *self = Self::default();
     }
 
+    /// Drops both derived offsets without starting a new page.
+    ///
+    /// A failed page declaration has no page start to measure from, so neither
+    /// `nextOffset` nor `lastOffset` may resolve after it.
+    fn forget(&mut self) {
+        self.next = None;
+        self.last = None;
+    }
+
     /// Moves the cursor past one entry.
     ///
     /// An entry whose address is unknown breaks both derived offsets: `next`
@@ -358,8 +367,12 @@ impl SectionSink for ConstantsSink {
             let lowered = key.to_ascii_lowercase();
 
             if lowered == "page" {
-                if let Some(page) =
-                    crate::fields::parse_u32(value).and_then(|page| u8::try_from(page).ok())
+                // Page numbers are 1-based. Page 0 is the model's "no page"
+                // value, so accepting it here would silently turn page-local
+                // commands into section-wide ones.
+                if let Some(page) = crate::fields::parse_u32(value)
+                    .and_then(|page| u8::try_from(page).ok())
+                    .filter(|page| *page != 0)
                 {
                     // `nextOffset` / `lastOffset` restart at a page boundary,
                     // not when a repeated header restates the current page.
@@ -373,7 +386,7 @@ impl SectionSink for ConstantsSink {
                     // the previous page would place the following constants
                     // in a memory map the file never declared.
                     self.page = PageContext::Lost;
-                    self.cursor.reset();
+                    self.cursor.forget();
                     section.warn(
                         "bad-page",
                         format!(
@@ -1091,11 +1104,11 @@ fn parse_dimension(field: &str) -> Option<Dimension> {
 
 /// Reads a `string` entry's length and optional display-column count.
 ///
-/// The length is required and must be interpretable. A zero-length model would
-/// silently turn a malformed entry into a usable-looking one, so a missing or
-/// unreadable length drops the entry with `bad-string-length` /
-/// `missing-string-length` instead. The column count is display-only: a written
-/// invalid value is reported but does not discard the entry.
+/// The length is required and must be interpretable. A missing or unreadable
+/// length drops the entry with `bad-string-length` / `missing-string-length`
+/// instead of synthesizing a zero-length model. An explicit `0` is a written
+/// length and is kept. The column count is display-only: a written invalid
+/// value is reported but does not discard the entry.
 fn parse_string_shape<'a>(
     fields: impl IntoIterator<Item = &'a str>,
     key: &str,
@@ -1725,11 +1738,32 @@ mod tests {
 
         let b = definition.constant("b").expect("second entry");
         assert_eq!(b.page, 0, "a failed declaration must not keep page 1");
+        assert_eq!(b.offset, Offset::Unknown);
         assert_eq!(
-            b.address,
-            Some(0),
-            "the offset restarts at the page start, not page 1's cursor"
+            b.address, None,
+            "a lost page has no start to derive an address from"
         );
+    }
+
+    #[test]
+    fn page_zero_is_not_a_page() {
+        let definition = constants(
+            "page = 0\n\
+             burnCommand = \"Z%2i\"\n\
+             x = scalar, U08, nextOffset, \"u\", 1, 0, 0, 255, 0\n",
+        );
+
+        assert!(diagnostic_codes(&definition).contains(&"bad-page"));
+        assert!(
+            definition
+                .pages
+                .iter()
+                .all(|page| page.burn_command.is_none()),
+            "page 0 must not become a global command list"
+        );
+        let x = definition.constant("x").expect("the constant is kept");
+        assert_eq!(x.page, 0, "page 0 is the model's no-page value");
+        assert_eq!(x.address, None);
     }
 
     #[test]
