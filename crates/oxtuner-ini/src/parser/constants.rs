@@ -98,14 +98,30 @@ pub(crate) fn parse_identification(
 }
 
 /// Where the running offset cursor is on the current page.
-#[derive(Debug, Default)]
+///
+/// The cursor never derives an address it cannot measure. A page starts at
+/// offset 0, so the first `nextOffset` after a `page =` is 0. After an entry
+/// whose address is unknown, both `next` and `last` are cleared: a following
+/// derived offset has no address to reuse. An entry whose address is known but
+/// whose size is not still updates `last`, so `lastOffset` remains usable. A
+/// boolean "poisoned" flag would have to be kept in sync with those values; an
+/// `Option` cannot drift.
+#[derive(Debug)]
 struct Cursor {
-    next: u32,
-    last: u32,
-    /// Set when an offset could not be read. While poisoned, `nextOffset` and
-    /// `lastOffset` must not be used: they would fabricate an address from a
-    /// cursor whose last step is unknown. A fresh explicit offset clears it.
-    poisoned: bool,
+    /// Address the next entry starts at, when both the previous address and
+    /// its size are known.
+    next: Option<u32>,
+    /// The most recent known address, for `lastOffset`.
+    last: Option<u32>,
+}
+
+impl Default for Cursor {
+    fn default() -> Self {
+        Self {
+            next: Some(0),
+            last: Some(0),
+        }
+    }
 }
 
 impl Cursor {
@@ -113,18 +129,30 @@ impl Cursor {
         *self = Self::default();
     }
 
-    fn poison(&mut self) {
-        self.poisoned = true;
+    /// Drops both derived offsets without starting a new page.
+    ///
+    /// A failed page declaration has no page start to measure from, so neither
+    /// `nextOffset` nor `lastOffset` may resolve after it.
+    fn forget(&mut self) {
+        self.next = None;
+        self.last = None;
     }
 
+    /// Moves the cursor past one entry.
+    ///
+    /// An entry whose address is unknown breaks both derived offsets: `next`
+    /// cannot be measured and `last` must not point at an older, unrelated
+    /// entry. A known address with an unknown size still updates `last`, so
+    /// `lastOffset` stays usable there.
     fn advance(&mut self, address: Option<u32>, size: Option<u32>) {
-        if let Some(address) = address {
-            self.last = address;
-            self.poisoned = false;
-            if let Some(size) = size {
-                self.next = address.saturating_add(size);
-            }
-        }
+        let Some(address) = address else {
+            self.next = None;
+            self.last = None;
+            return;
+        };
+
+        self.last = Some(address);
+        self.next = size.and_then(|size| address.checked_add(size));
     }
 }
 
@@ -143,14 +171,17 @@ struct PageCommands {
 #[derive(Debug, Default)]
 struct PageTable {
     n_pages: Option<u32>,
-    sizes: Vec<u32>,
+    /// One slot per position in `pageSize`. `None` keeps the written position
+    /// without inventing a size, so a later value never shifts into it.
+    sizes: Vec<Option<u32>>,
     identifiers: Vec<CommandTemplate>,
     reads: Vec<CommandTemplate>,
     burns: Vec<CommandTemplate>,
     value_writes: Vec<CommandTemplate>,
     chunk_writes: Vec<CommandTemplate>,
     crcs: Vec<CommandTemplate>,
-    start_offsets: Vec<u32>,
+    /// One slot per position in `parameterStartOffset`, for the same reason.
+    start_offsets: Vec<Option<u32>>,
     overrides: BTreeMap<u8, PageCommands>,
 }
 
@@ -239,8 +270,13 @@ impl PageTable {
             let index = usize::from(number).saturating_sub(1);
             pages.push(Page {
                 number,
-                size: self.sizes.get(index).copied().unwrap_or(0),
-                start_offset: self.start_offsets.get(index).copied().unwrap_or(0),
+                size: self.sizes.get(index).copied().flatten().unwrap_or(0),
+                start_offset: self
+                    .start_offsets
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .unwrap_or(0),
                 identifier: Self::at(
                     &self.identifiers,
                     number,
@@ -277,6 +313,30 @@ impl PageTable {
     }
 }
 
+/// What page the constants and page-local commands belong to.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum PageContext {
+    /// No `page =` has been declared yet: section-wide command lists are the
+    /// dialect's parallel lists for every page.
+    #[default]
+    Unset,
+    /// A valid page declaration.
+    Known(u8),
+    /// A failed declaration. The context is unknown until a valid one, so a
+    /// page-local command must not fall back to the previous page.
+    Lost,
+}
+
+impl PageContext {
+    /// The page a constant belongs to, or `None` when no page is in effect.
+    fn number(self) -> Option<u8> {
+        match self {
+            Self::Known(page) => Some(page),
+            Self::Unset | Self::Lost => None,
+        }
+    }
+}
+
 /// `[Constants]`. The cursor, page table and option tables survive a repeated
 /// header so a second block continues the same builder.
 #[derive(Default)]
@@ -284,7 +344,8 @@ pub(crate) struct ConstantsSink {
     cursor: Cursor,
     table: PageTable,
     option_tables: OptionTables,
-    current_page: u8,
+    /// The page a constant or page-local command belongs to.
+    page: PageContext,
     highest_page: u8,
 }
 
@@ -306,21 +367,34 @@ impl SectionSink for ConstantsSink {
             let lowered = key.to_ascii_lowercase();
 
             if lowered == "page" {
-                match crate::fields::parse_u32(value).and_then(|page| u8::try_from(page).ok()) {
-                    Some(page) => {
-                        // `nextOffset` / `lastOffset` restart at a page boundary,
-                        // not when a repeated header restates the current page.
-                        if page != self.current_page {
-                            self.cursor.reset();
-                        }
-                        self.current_page = page;
-                        self.highest_page = self.highest_page.max(page);
+                // Page numbers are 1-based. Page 0 is the model's "no page"
+                // value, so accepting it here would silently turn page-local
+                // commands into section-wide ones.
+                if let Some(page) = crate::fields::parse_u32(value)
+                    .and_then(|page| u8::try_from(page).ok())
+                    .filter(|page| *page != 0)
+                {
+                    // `nextOffset` / `lastOffset` restart at a page boundary,
+                    // not when a repeated header restates the current page.
+                    if self.page != PageContext::Known(page) {
+                        self.cursor.reset();
                     }
-                    None => section.warn(
+                    self.page = PageContext::Known(page);
+                    self.highest_page = self.highest_page.max(page);
+                } else {
+                    // A failed declaration leaves the page unknown. Keeping
+                    // the previous page would place the following constants
+                    // in a memory map the file never declared.
+                    self.page = PageContext::Lost;
+                    self.cursor.forget();
+                    section.warn(
                         "bad-page",
-                        format!("`page = {value}` is not a page number"),
+                        format!(
+                            "`page = {value}` is not a page number; the current page is \
+                             unknown until a valid declaration"
+                        ),
                         *line,
-                    ),
+                    );
                 }
                 section.understand(*line);
                 continue;
@@ -344,7 +418,7 @@ impl SectionSink for ConstantsSink {
                     raw: value,
                     raw_fields: &raw_fields,
                     fields,
-                    page: self.current_page,
+                    page: self.page.number(),
                 };
                 if parse_constant(
                     definition,
@@ -362,7 +436,7 @@ impl SectionSink for ConstantsSink {
             let parsed = parse_comms_key(
                 definition,
                 &mut self.table,
-                self.current_page,
+                self.page,
                 &lowered,
                 CommsOrigin {
                     spelling: key,
@@ -409,7 +483,7 @@ struct CommsOrigin<'a> {
 fn parse_comms_key(
     definition: &mut Definition,
     table: &mut PageTable,
-    page: u8,
+    page: PageContext,
     key: &str,
     origin: CommsOrigin<'_>,
     value: &str,
@@ -423,11 +497,25 @@ fn parse_comms_key(
             return true;
         }
         "pagesize" => {
-            table.sizes = number_list(value);
+            set_positional_numbers(
+                &mut table.sizes,
+                value,
+                "pageSize",
+                "bad-page-size",
+                origin.line,
+                section,
+            );
             return true;
         }
         "parameterstartoffset" => {
-            table.start_offsets = number_list(value);
+            set_positional_numbers(
+                &mut table.start_offsets,
+                value,
+                "parameterStartOffset",
+                "bad-page-offset",
+                origin.line,
+                section,
+            );
             return true;
         }
         "pageidentifier" | "pagereadcommand" | "burncommand" | "pagevaluewrite"
@@ -440,7 +528,21 @@ fn parse_comms_key(
                 "pagechunkwrite" => CommandKind::ChunkWrite,
                 _ => CommandKind::Crc,
             };
-            table.set_commands(page, kind, value);
+            // A command declared before any `page =` is one of the dialect's
+            // parallel lists for every page. After a failed declaration the
+            // intent is unknown, so the command is reported and ignored rather
+            // than silently becoming a global protocol setting.
+            match page {
+                PageContext::Known(page) => table.set_commands(page, kind, value),
+                PageContext::Unset => table.set_commands(0, kind, value),
+                PageContext::Lost => section.warn(
+                    "bad-page-command",
+                    format!(
+                        "`{key}` follows an invalid `page =` declaration; the command is ignored"
+                    ),
+                    origin.line,
+                ),
+            }
             return true;
         }
         _ => {}
@@ -518,11 +620,72 @@ pub(crate) fn apply_comms_value(definition: &mut Definition, key: &str, value: &
     true
 }
 
-fn number_list(value: &str) -> Vec<u32> {
-    split_fields(value)
-        .iter()
-        .filter_map(|field| crate::fields::parse_u32(field))
-        .collect()
+/// One positional number list (`pageSize`, `parameterStartOffset`).
+///
+/// Every written position keeps its slot, so element 3 always belongs to page
+/// 3 even when element 2 could not be read. Dropping an invalid field would
+/// shift every later page onto the wrong geometry.
+struct NumberList {
+    /// One slot per written position; `None` where the field is empty or not a
+    /// number.
+    slots: Vec<Option<u32>>,
+    /// The positions that could not be read, 1-based, with their written text.
+    problems: Vec<(usize, String)>,
+}
+
+fn number_list(value: &str) -> NumberList {
+    let mut fields = split_fields_preserving_empty(value);
+
+    // A trailing comma continues the list on the next physical line; the empty
+    // slot it leaves is not a page with a missing value.
+    while fields
+        .last()
+        .is_some_and(|field| field.trim_ascii().is_empty())
+    {
+        fields.pop();
+    }
+
+    let mut slots = Vec::with_capacity(fields.len());
+    let mut problems = Vec::new();
+    for (index, field) in fields.iter().enumerate() {
+        if let Some(number) = crate::fields::parse_u32(field) {
+            slots.push(Some(number));
+        } else {
+            slots.push(None);
+            problems.push((index + 1, (*field).to_owned()));
+        }
+    }
+
+    NumberList { slots, problems }
+}
+
+/// Stores one positional list and reports every slot that stayed empty.
+fn set_positional_numbers(
+    slots: &mut Vec<Option<u32>>,
+    value: &str,
+    key: &str,
+    code: &'static str,
+    line: SourcePos,
+    section: &mut SectionParser,
+) {
+    let parsed = number_list(value);
+
+    for (position, text) in parsed.problems {
+        let detail = if text.is_empty() {
+            "is empty".to_owned()
+        } else {
+            format!("is not a number: {text}")
+        };
+        section.warn(
+            code,
+            format!(
+                "`{key}` position {position} {detail}; that page keeps its position and has no value"
+            ),
+            line,
+        );
+    }
+
+    *slots = parsed.slots;
 }
 
 /// One calibration entry, bundled so the parser keeps a readable signature.
@@ -534,7 +697,8 @@ struct Entry<'a> {
     /// option list needs them: it is what identifies a shared table.
     raw_fields: &'a [&'a str],
     fields: Fields<'a>,
-    page: u8,
+    /// The page in effect, or `None` when the file has no valid `page =`.
+    page: Option<u8>,
 }
 
 /// Parses one calibration entry. Returns whether it became model data.
@@ -562,31 +726,18 @@ fn parse_constant(
 
     // A `string` entry may omit its offset entirely (`string, ASCII, 20`), so
     // the offset decision is made per class.
-    let (mut offset, index) = if class == ConstantClass::String && fields.len() == 3 {
+    let (offset, index) = if class == ConstantClass::String && fields.len() == 3 {
         (Offset::Next, 2usize)
     } else {
         match fields.get(2) {
             Some(field) if looks_like_offset(field) => {
-                (parse_offset(section, line, key, field, cursor), 3usize)
+                (parse_offset(section, line, key, field), 3usize)
             }
             _ => (Offset::Next, 2usize),
         }
     };
 
-    // An offset derived from a poisoned cursor is not an address. Keep it
-    // unresolved and say why, instead of handing a consumer a plausible but
-    // wrong location it could write to.
-    if cursor.poisoned && matches!(offset, Offset::Next | Offset::Last) {
-        section.note(
-            "bad-offset",
-            format!(
-                "`{key}` derives its offset from an earlier unreadable offset; its memory \
-                 location is recorded as unknown"
-            ),
-            line,
-        );
-        offset = Offset::Unknown;
-    }
+    let offset = resolve_derived_offset(section, line, key, offset, cursor);
 
     let mut context = AttributeContext {
         fields: &fields,
@@ -614,8 +765,8 @@ fn parse_constant(
 
     let address = match &offset {
         Offset::Fixed(value) => Some(*value),
-        Offset::Next => Some(cursor.next),
-        Offset::Last => Some(cursor.last),
+        Offset::Next => cursor.next,
+        Offset::Last => cursor.last,
         // An expression resolves at load time; an unknown offset has none.
         // Both must stay address-less so they can never be mistaken for a
         // real (and therefore writable) ECU address.
@@ -634,7 +785,9 @@ fn parse_constant(
         name: key.to_owned(),
         class,
         data_type,
-        page,
+        // Page 0 is the model's "no page" value, which is what an unknown
+        // context has to be: it must not look like a declared page.
+        page: page.unwrap_or(0),
         offset,
         address,
         shape,
@@ -661,6 +814,47 @@ fn parse_constant(
         );
     }
     true
+}
+
+/// Resolves a `nextOffset` / `lastOffset` against the cursor.
+///
+/// A derived offset is only an address when the cursor can measure it. When
+/// the preceding entry's address (for `nextOffset`, also its size) is unknown,
+/// the constant has no memory location: `Offset::Unknown` keeps it from
+/// looking writable.
+fn resolve_derived_offset(
+    section: &mut SectionParser,
+    line: SourcePos,
+    key: &str,
+    offset: Offset,
+    cursor: &Cursor,
+) -> Offset {
+    let derived = match &offset {
+        Offset::Next => cursor.next,
+        Offset::Last => cursor.last,
+        _ => return offset,
+    };
+
+    if derived.is_some() {
+        return offset;
+    }
+
+    // `lastOffset` only needs the previous address; `nextOffset` also needs
+    // that entry's size to measure past it.
+    let cause = if matches!(&offset, Offset::Last) {
+        "address"
+    } else {
+        "address or size"
+    };
+    section.note(
+        "bad-offset",
+        format!(
+            "`{key}` derives its offset from a previous entry whose {cause} is unknown; its \
+             memory location is recorded as unknown"
+        ),
+        line,
+    );
+    Offset::Unknown
 }
 
 /// The class-specific attributes of one calibration entry.
@@ -745,7 +939,12 @@ fn parse_entry_attributes(
             attributes.digits = numbers.get(4).cloned();
         }
         ConstantClass::String => {
-            let (shape, _) = parse_string_shape(context.fields.iter().skip(context.index));
+            let (shape, _) = parse_string_shape(
+                context.fields.iter().skip(context.index),
+                context.key,
+                context.line,
+                section,
+            )?;
             for field in context.fields.iter().skip(context.index) {
                 if is_keyword(field) {
                     apply_keyword(&mut context.flags, field);
@@ -830,13 +1029,7 @@ fn looks_like_offset(field: &str) -> bool {
     !field.starts_with('"') && !field.starts_with('[')
 }
 
-fn parse_offset(
-    section: &mut SectionParser,
-    line: SourcePos,
-    key: &str,
-    field: &str,
-    cursor: &mut Cursor,
-) -> Offset {
+fn parse_offset(section: &mut SectionParser, line: SourcePos, key: &str, field: &str) -> Offset {
     let lowered = field.trim_ascii().to_ascii_lowercase();
     match lowered.as_str() {
         "nextoffset" => return Offset::Next,
@@ -848,9 +1041,9 @@ fn parse_offset(
     }
     match crate::expr::Expr::parse(crate::fields::expression_body(field).unwrap_or(field)) {
         Ok(expression) => {
-            // An expression offset has no known address, so the cursor cannot
-            // measure a following `nextOffset` or `lastOffset` from it.
-            cursor.poison();
+            // An expression offset has no known address. The caller moves the
+            // cursor past it only when its byte size is known, so a following
+            // `nextOffset` stays unknown rather than reusing a stale address.
             Offset::Expression(expression)
         }
         Err(error) => {
@@ -858,10 +1051,7 @@ fn parse_offset(
             // failed parse must never become a fabricated — and therefore
             // writable — address. `Offset::Unknown` marks the constant's
             // layout as unresolved; the warning names the constant so
-            // consumers can filter for definitions with unknown layout. The
-            // cursor is poisoned too, because every later derived offset would
-            // be measured from an unknown point.
-            cursor.poison();
+            // consumers can filter for definitions with unknown layout.
             section.warn(
                 "bad-offset",
                 format!(
@@ -912,20 +1102,55 @@ fn parse_dimension(field: &str) -> Option<Dimension> {
         })
 }
 
-fn parse_string_shape<'a>(fields: impl IntoIterator<Item = &'a str>) -> (Shape, usize) {
+/// Reads a `string` entry's length and optional display-column count.
+///
+/// The length is required and must be interpretable. A missing or unreadable
+/// length drops the entry with `bad-string-length` / `missing-string-length`
+/// instead of synthesizing a zero-length model. An explicit `0` is a written
+/// length and is kept. The column count is display-only: a written invalid
+/// value is reported but does not discard the entry.
+fn parse_string_shape<'a>(
+    fields: impl IntoIterator<Item = &'a str>,
+    key: &str,
+    line: SourcePos,
+    section: &mut SectionParser,
+) -> Option<(Shape, usize)> {
     let mut fields = fields.into_iter();
-    let length = fields
-        .next()
-        .and_then(parse_dimension)
-        .unwrap_or(Dimension::Fixed(0));
+
+    let Some(length_field) = fields.next() else {
+        section.warn(
+            "missing-string-length",
+            format!("`{key}` has no string length"),
+            line,
+        );
+        return None;
+    };
+    let Some(length) = parse_dimension(length_field) else {
+        section.warn(
+            "bad-string-length",
+            format!("`{key}` has string length {length_field:?}"),
+            line,
+        );
+        return None;
+    };
+
     // A storage keyword after the length belongs to the entry, not to the
     // optional display-column count.
-    let columns = fields
-        .next()
-        .filter(|field| !is_keyword(field))
-        .and_then(parse_dimension);
-    let used = 1 + usize::from(columns.is_some());
-    (Shape::Text { length, columns }, used)
+    let columns_field = fields.next().filter(|field| !is_keyword(field));
+    let columns = columns_field.and_then(|field| {
+        let columns = parse_dimension(field);
+        if columns.is_none() {
+            section.warn(
+                "bad-string-columns",
+                format!("`{key}` has string column count {field:?}; only the length is kept"),
+                line,
+            );
+        }
+        columns
+    });
+    let used = 1 + usize::from(columns_field.is_some());
+
+    Some((Shape::Text { length, columns }, used))
 }
 
 /// Reads the bit range, storage keywords and option table of a `bits` entry.
@@ -1159,25 +1384,33 @@ fn is_offset_field(field: &str) -> bool {
 ///
 /// `[PcVariables]` writes the same shapes as `[Constants]`: a `bits` or `array`
 /// entry carries one shape field, and a `string` entry carries its length and
-/// optional column count (`string, ASCII, 20`).
-fn parse_pc_shape(class: ConstantClass, fields: &Fields<'_>, index: usize) -> (Shape, usize) {
+/// optional column count (`string, ASCII, 20`). A string entry without a
+/// readable length is dropped rather than turned into a zero-length variable.
+fn parse_pc_shape(
+    class: ConstantClass,
+    fields: &Fields<'_>,
+    index: usize,
+    key: &str,
+    line: SourcePos,
+    section: &mut SectionParser,
+) -> Option<(Shape, usize)> {
     match class {
-        ConstantClass::Bits => (
+        ConstantClass::Bits => Some((
             fields
                 .get(index)
                 .and_then(parse_bit_shape)
                 .unwrap_or(Shape::Scalar),
             1,
-        ),
-        ConstantClass::Array | ConstantClass::OddArray => (
+        )),
+        ConstantClass::Array | ConstantClass::OddArray => Some((
             fields
                 .get(index)
                 .and_then(parse_array_shape)
                 .unwrap_or(Shape::Scalar),
             1,
-        ),
-        ConstantClass::String => parse_string_shape(fields.iter().skip(index)),
-        ConstantClass::Scalar => (Shape::Scalar, 0),
+        )),
+        ConstantClass::String => parse_string_shape(fields.iter().skip(index), key, line, section),
+        ConstantClass::Scalar => Some((Shape::Scalar, 0)),
     }
 }
 
@@ -1283,7 +1516,10 @@ impl SectionSink for PcVariablesSink {
             };
 
             let mut index = pc_shape_index(class, &fields, section, key, *line);
-            let (shape, used) = parse_pc_shape(class, &fields, index);
+            let Some((shape, used)) = parse_pc_shape(class, &fields, index, key, *line, section)
+            else {
+                continue;
+            };
             index += used;
 
             // A PC variable carries the same presentation attributes as a
@@ -1349,5 +1585,287 @@ fn insert_variable(
             format!("`{name}` is defined more than once; the later entry wins"),
             line,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::SettingsContext;
+
+    /// A minimal definition with the given `[Constants]` body.
+    fn constants(body: &str) -> Definition {
+        let text = format!("[MegaTune]\nsignature = \"test\"\n[Constants]\nnPages = 3\n{body}");
+        crate::parse_str(&text, &SettingsContext::new()).expect("parses")
+    }
+
+    fn diagnostic_codes(definition: &Definition) -> Vec<&str> {
+        definition
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code.as_ref())
+            .collect()
+    }
+
+    #[test]
+    fn page_sizes_keep_their_positions_when_a_field_is_invalid() {
+        let definition = constants("pageSize = 128, invalid, 256\n");
+
+        let sizes: Vec<u32> = definition.pages.iter().map(|page| page.size).collect();
+        assert_eq!(sizes, [128, 0, 256], "page 3 must not shift into slot 2");
+        assert!(
+            diagnostic_codes(&definition).contains(&"bad-page-size"),
+            "the unreadable slot is reported"
+        );
+    }
+
+    #[test]
+    fn an_empty_page_size_slot_keeps_its_position() {
+        let definition = constants("pageSize = 128, , 256\n");
+
+        let sizes: Vec<u32> = definition.pages.iter().map(|page| page.size).collect();
+        assert_eq!(sizes, [128, 0, 256]);
+        assert!(diagnostic_codes(&definition).contains(&"bad-page-size"));
+    }
+
+    #[test]
+    fn an_invalid_page_size_at_the_end_still_reports_its_slot() {
+        let definition = constants("pageSize = 128, 256, nope\n");
+
+        let sizes: Vec<u32> = definition.pages.iter().map(|page| page.size).collect();
+        assert_eq!(sizes, [128, 256, 0]);
+        let reported = definition
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "bad-page-size")
+            .expect("the bad slot is reported");
+        assert!(
+            reported.message.contains("position 3"),
+            "message names the slot: {}",
+            reported.message
+        );
+    }
+
+    #[test]
+    fn parameter_start_offsets_are_positional_too() {
+        let definition =
+            constants("pageSize = 128, 128, 128\nparameterStartOffset = 0, bad, 300\n");
+
+        let offsets: Vec<u32> = definition
+            .pages
+            .iter()
+            .map(|page| page.start_offset)
+            .collect();
+        assert_eq!(offsets, [0, 0, 300]);
+        assert!(diagnostic_codes(&definition).contains(&"bad-page-offset"));
+    }
+
+    #[test]
+    fn a_page_list_shorter_than_n_pages_keeps_the_remaining_pages_empty() {
+        let definition = constants("pageSize = 128\n");
+
+        assert_eq!(definition.pages.len(), 3, "nPages decides the page count");
+        assert_eq!(definition.pages[1].size, 0);
+        assert_eq!(definition.pages[2].size, 0);
+    }
+
+    #[test]
+    fn next_offset_is_unknown_after_an_entry_of_unknown_size() {
+        let definition = constants(
+            "page = 1\n\
+             first = scalar, U08, 0, \"u\", 1, 0, 0, 255, 0\n\
+             dynamic = array, U08, 10, [unknownDimension], \"u\", 1, 0\n\
+             next = scalar, U08, nextOffset, \"u\", 1, 0, 0, 255, 0\n",
+        );
+
+        let dynamic = definition.constant("dynamic").expect("keeps the entry");
+        assert_eq!(dynamic.address, Some(10));
+        assert_eq!(dynamic.byte_size(), None);
+
+        let next = definition.constant("next").expect("keeps the entry");
+        assert_eq!(
+            next.address, None,
+            "a stale cursor must not fabricate an address"
+        );
+        assert_eq!(next.offset, Offset::Unknown);
+        assert!(diagnostic_codes(&definition).contains(&"bad-offset"));
+    }
+
+    #[test]
+    fn last_offset_still_names_the_last_known_address() {
+        let definition = constants(
+            "page = 1\n\
+             first = scalar, U16, 0, \"u\", 1, 0, 0, 255, 0\n\
+             dynamic = array, U08, 20, [unknownDimension], \"u\", 1, 0\n\
+             same = scalar, U08, lastOffset, \"u\", 1, 0, 0, 255, 0\n",
+        );
+
+        let same = definition.constant("same").expect("keeps the entry");
+        assert_eq!(same.offset, Offset::Last);
+        assert_eq!(same.address, Some(20));
+    }
+
+    #[test]
+    fn last_offset_after_an_unknown_address_stays_unknown() {
+        let definition = constants(
+            "page = 1\n\
+             first = scalar, U16, 0, \"u\", 1, 0, 0, 255, 0\n\
+             dynamic = scalar, U08, { someExpr }, \"u\", 1, 0, 0, 255, 0\n\
+             same = scalar, U08, lastOffset, \"u\", 1, 0, 0, 255, 0\n",
+        );
+
+        let same = definition.constant("same").expect("keeps the entry");
+        assert_eq!(
+            same.address, None,
+            "an older entry's address must not be reused"
+        );
+        assert_eq!(same.offset, Offset::Unknown);
+    }
+
+    #[test]
+    fn an_invalid_page_declaration_leaves_the_page_unknown() {
+        let definition = constants(
+            "page = 1\n\
+             a = scalar, U08, 0, \"u\", 1, 0, 0, 255, 0\n\
+             page = not-a-page\n\
+             b = scalar, U08, nextOffset, \"u\", 1, 0, 0, 255, 0\n",
+        );
+
+        assert!(diagnostic_codes(&definition).contains(&"bad-page"));
+
+        let a = definition.constant("a").expect("first entry");
+        assert_eq!(a.page, 1);
+
+        let b = definition.constant("b").expect("second entry");
+        assert_eq!(b.page, 0, "a failed declaration must not keep page 1");
+        assert_eq!(b.offset, Offset::Unknown);
+        assert_eq!(
+            b.address, None,
+            "a lost page has no start to derive an address from"
+        );
+    }
+
+    #[test]
+    fn page_zero_is_not_a_page() {
+        let definition = constants(
+            "page = 0\n\
+             burnCommand = \"Z%2i\"\n\
+             x = scalar, U08, nextOffset, \"u\", 1, 0, 0, 255, 0\n",
+        );
+
+        assert!(diagnostic_codes(&definition).contains(&"bad-page"));
+        assert!(
+            definition
+                .pages
+                .iter()
+                .all(|page| page.burn_command.is_none()),
+            "page 0 must not become a global command list"
+        );
+        let x = definition.constant("x").expect("the constant is kept");
+        assert_eq!(x.page, 0, "page 0 is the model's no-page value");
+        assert_eq!(x.address, None);
+    }
+
+    #[test]
+    fn a_page_command_after_an_invalid_page_is_ignored() {
+        let definition = constants(
+            "page = 1\n\
+             page = not-a-page\n\
+             burnCommand = \"Z%2i\"\n",
+        );
+
+        assert!(
+            diagnostic_codes(&definition).contains(&"bad-page-command"),
+            "the ignored command is reported: {:?}",
+            diagnostic_codes(&definition)
+        );
+        assert!(
+            definition
+                .pages
+                .iter()
+                .all(|page| page.burn_command.is_none()),
+            "a command with no page context must not become global"
+        );
+    }
+
+    #[test]
+    fn a_command_before_any_page_is_a_section_wide_list() {
+        let definition = constants(
+            "nPages = 2\n\
+             pageReadCommand = \"r1\", \"r2\"\n\
+             page = 1\n\
+             x = scalar, U08, 0, \"u\", 1, 0\n",
+        );
+
+        let commands: Vec<&str> = definition
+            .pages
+            .iter()
+            .filter_map(|page| page.read_command.as_ref())
+            .map(|command| command.raw.as_str())
+            .collect();
+        assert_eq!(commands, ["r1", "r2"]);
+    }
+
+    #[test]
+    fn a_new_page_restarts_the_offset_cursor() {
+        let definition = constants(
+            "page = 1\n\
+             a = scalar, U16, 0, \"u\", 1, 0, 0, 255, 0\n\
+             page = 2\n\
+             b = scalar, U08, nextOffset, \"u\", 1, 0, 0, 255, 0\n",
+        );
+
+        assert_eq!(definition.constant("a").and_then(|c| c.address), Some(0));
+        assert_eq!(
+            definition.constant("b").and_then(|c| c.address),
+            Some(0),
+            "a new page starts at offset 0"
+        );
+    }
+
+    #[test]
+    fn an_invalid_string_length_drops_the_entry_with_a_diagnostic() {
+        let definition = constants("page = 1\nbad = string, ASCII, @\n");
+
+        assert!(definition.constant("bad").is_none());
+        assert!(diagnostic_codes(&definition).contains(&"bad-string-length"));
+    }
+
+    #[test]
+    fn a_missing_string_length_is_reported() {
+        let definition = constants("page = 1\nbad = string, ASCII\n");
+
+        assert!(definition.constant("bad").is_none());
+        assert!(diagnostic_codes(&definition).contains(&"missing-string-length"));
+    }
+
+    #[test]
+    fn a_valid_string_length_and_column_count_are_kept() {
+        let definition = constants("page = 1\ntext = string, ASCII, 32, 8, 4\n");
+
+        let text = definition.constant("text").expect("the entry parses");
+        assert!(matches!(
+            text.shape,
+            Shape::Text {
+                length: Dimension::Fixed(8),
+                columns: Some(Dimension::Fixed(4)),
+            }
+        ));
+        assert_eq!(text.address, Some(32));
+    }
+
+    #[test]
+    fn an_invalid_string_column_count_keeps_the_length() {
+        let definition = constants("page = 1\ntext = string, ASCII, 32, 8, @\n");
+
+        let text = definition.constant("text").expect("the length is usable");
+        assert!(matches!(
+            text.shape,
+            Shape::Text {
+                length: Dimension::Fixed(8),
+                columns: None,
+            }
+        ));
+        assert!(diagnostic_codes(&definition).contains(&"bad-string-columns"));
     }
 }

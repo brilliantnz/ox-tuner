@@ -1,0 +1,18 @@
+signature|speeduino 202501
+signature_section|MegaTune
+spec|Some(3.78)
+endianness|little
+pages|15
+page_geometry|1:128:0,2:288:0,3:288:0,4:128:0,5:288:0,6:128:0,7:240:0,8:384:0,9:192:0,10:192:0,11:288:0,12:192:0,13:128:0,14:288:0,15:256:0
+constants|817
+pc_variables|50
+channels|229
+tables|21
+curves|34
+gauges|90
+dialogs|241
+coverage|99.98
+diagnostics|99
+note|default-setting-option|4
+note|fold-deferred|5
+note|gauge-without-channel|90

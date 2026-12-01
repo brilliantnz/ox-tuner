@@ -52,6 +52,20 @@ benchmark. Additional fuzz targets are documented in
 [`fuzz/README.md`](./fuzz/README.md). Do not add real definition files to the
 repository.
 
+`tests/corpus.rs` compares the four read-only definitions under
+`docs/sample/ini/` against a snapshot of their diagnostics and semantic facts
+(signature, page count, page geometry, coverage). It skips when those local
+files are absent; set `OXTUNER_INI_REQUIRED=1` to make a missing file a failure.
+`tests/real_ini.rs` keeps the pinned Speeduino and rusEFI assertions.
+
+Two recovery rules keep a malformed entry from looking usable:
+
+- Positional page lists (`pageSize`, `parameterStartOffset`) keep one slot per
+  written position, so an unreadable value never shifts a later page.
+- `nextOffset` resolves only when the previous address and its byte size are
+  known; `lastOffset` needs the previous address. An entry with no known
+  address breaks both derived offsets instead of reusing an older address.
+
 `oxtuner-protocol`, `oxtuner-tune`, `oxtuner-sim`, and `oxtuner-project`
 consume this crate's models. `PARSER_VERSION` is a pinned cache key; discard
 stale derived caches rather than adding version-gated migrations.

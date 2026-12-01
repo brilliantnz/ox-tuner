@@ -1,0 +1,3 @@
+note|default-setting-option|2
+note|gauge-without-channel|1
+note|missing-axis-channel|1

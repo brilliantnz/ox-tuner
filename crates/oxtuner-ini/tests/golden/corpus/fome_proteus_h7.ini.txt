@@ -1,0 +1,17 @@
+signature|rusEFI (FOME) .2026.06.03.proteus_h7.3416487136
+signature_section|TunerStudio
+spec|None
+endianness|little
+pages|1
+page_geometry|1:26552:0
+constants|1434
+pc_variables|8
+channels|658
+tables|84
+curves|64
+gauges|230
+dialogs|282
+coverage|99.89
+diagnostics|4
+note|fold-deferred|3
+note|hash-comments|1

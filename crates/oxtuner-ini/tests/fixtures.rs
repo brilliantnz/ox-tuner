@@ -19,6 +19,8 @@ use oxtuner_ini::{
     RowKind, SettingsContext, Text, parse_str, parse_str_with_includes,
 };
 
+mod common;
+
 fn fixture(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
@@ -52,6 +54,19 @@ fn check_golden(name: &str, actual: &str) {
         actual.replace("\r\n", "\n"),
         "the parsed model changed"
     );
+}
+
+#[test]
+fn the_synthetic_dialects_keep_their_diagnostic_codes() {
+    for name in ["speeduino-like", "rusefi-like"] {
+        let definition = parse_str(&fixture(&format!("{name}.ini")), &SettingsContext::new())
+            .expect("the fixture parses");
+
+        check_golden(
+            &format!("{name}-diagnostics"),
+            &common::diagnostic_report(&definition),
+        );
+    }
 }
 
 #[test]

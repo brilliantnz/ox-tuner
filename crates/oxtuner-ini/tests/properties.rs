@@ -60,6 +60,63 @@ proptest! {
         prop_assert_eq!(shape.element_count(), None);
     }
 
+    /// A positional `pageSize` list keeps one slot per written position: an
+    /// unreadable value never shifts a later size onto an earlier page.
+    #[test]
+    fn page_sizes_never_shift_between_positions(
+        slots in proptest::collection::vec(proptest::option::of(0u32..=65_535), 0..12),
+    ) {
+        let fields: Vec<String> = slots
+            .iter()
+            .map(|slot| slot.map_or_else(|| "invalid".to_owned(), |value| value.to_string()))
+            .collect();
+        let declared = slots.len().max(1);
+        let text = format!(
+            "[MegaTune]\nsignature = \"x\"\n[Constants]\nnPages = {declared}\npageSize = {}\n",
+            fields.join(", ")
+        );
+
+        let definition = parse(&text).expect("a page list parses");
+        prop_assert_eq!(definition.pages.len(), declared);
+        for (index, slot) in slots.iter().enumerate() {
+            prop_assert_eq!(
+                definition.pages[index].size,
+                slot.unwrap_or(0),
+                "page {} size",
+                index + 1
+            );
+        }
+    }
+
+    /// The second positional list shares the slot rule: an unreadable
+    /// `parameterStartOffset` never shifts a later page's start offset.
+    #[test]
+    fn parameter_start_offsets_never_shift_between_positions(
+        slots in proptest::collection::vec(proptest::option::of(0u32..=65_535), 0..12),
+    ) {
+        let fields: Vec<String> = slots
+            .iter()
+            .map(|slot| slot.map_or_else(|| "invalid".to_owned(), |value| value.to_string()))
+            .collect();
+        let declared = slots.len().max(1);
+        let text = format!(
+            "[MegaTune]\nsignature = \"x\"\n[Constants]\nnPages = {declared}\n\
+             parameterStartOffset = {}\n",
+            fields.join(", ")
+        );
+
+        let definition = parse(&text).expect("an offset list parses");
+        prop_assert_eq!(definition.pages.len(), declared);
+        for (index, slot) in slots.iter().enumerate() {
+            prop_assert_eq!(
+                definition.pages[index].start_offset,
+                slot.unwrap_or(0),
+                "page {} start offset",
+                index + 1
+            );
+        }
+    }
+
     /// Whatever the input, re-parsing the same text gives the same answer.
     #[test]
     fn parsing_is_deterministic(text in "\\PC{0,300}") {
