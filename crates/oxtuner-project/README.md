@@ -7,6 +7,11 @@ parsed definitions, checks compatibility, loads values into a frozen tune layout
 and writes files back atomically. `oxtuner-core` owns lifecycle and safety
 decisions; this crate owns the filesystem shape and interpretation of the data.
 
+`Project` and `PreparedProject` hold the parsed definition in an `Arc`, and
+`shared_definition()` hands out a cheap handle. A connection passes that handle
+to its I/O plan, so building a protocol reuses the parse instead of copying the
+whole definition.
+
 ## Include search
 
 `#include` names are root-relative: a fragment never resolves next to the
