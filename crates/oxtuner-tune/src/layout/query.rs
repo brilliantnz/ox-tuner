@@ -137,7 +137,7 @@ impl TuneLayout {
     }
 
     /// The names on `page` that share bytes with no owner, and how many exist
-    /// before the list is cut to [`MAX_OVERLAP_ISSUES`].
+    /// before the list is cut to the eight-name bound.
     ///
     /// The list is bounded so a refusal message stays readable on a badly
     /// formed definition; subtract its length from the count to say how many

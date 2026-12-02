@@ -241,7 +241,7 @@ pub(super) fn adopt_ecu_image(
             "read the ECU pages before taking its tune",
         );
     };
-    if let Err(error) = project.images_mut().apply_import(ram) {
+    if let Err(error) = project.images_mut().apply_import(&ram) {
         return refuse(
             events,
             report,
@@ -321,7 +321,7 @@ pub(super) fn resolve_conflicts(
             // Adopting changes the working image; a save that fails must not
             // leave it adopted and the project file behind.
             let backup = project.images().clone();
-            if let Err(error) = project.images_mut().apply_import(ram) {
+            if let Err(error) = project.images_mut().apply_import(&ram) {
                 return refuse(
                     events,
                     report,

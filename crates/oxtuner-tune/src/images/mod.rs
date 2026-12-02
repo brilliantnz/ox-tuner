@@ -274,6 +274,9 @@ impl TuneImages {
             }
         }
 
+        // Consume the read image here instead of forking it: the caller already
+        // handed over an owned tune, and nothing after the comparisons reads
+        // `ecu_ram` or `ecu_unknown`.
         self.ecu_ram = Some(ram.into_fork_values());
         self.ecu_unknown = false;
         Ok(conflicts)
@@ -581,12 +584,8 @@ impl TuneImages {
     ///
     /// Returns [`TuneError`] when the imported tune's values do not match this
     /// layout.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the caller hands the imported tune over; only its values are kept"
-    )]
-    pub fn apply_import(&mut self, tune: Tune) -> Result<(), TuneError> {
-        self.working.replace_values(&tune)?;
+    pub fn apply_import(&mut self, tune: &Tune) -> Result<(), TuneError> {
+        self.working.replace_values(tune)?;
         self.clear_resolutions();
         self.clear_write_failures();
         Ok(())
