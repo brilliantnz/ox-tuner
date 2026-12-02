@@ -302,7 +302,7 @@ pub(super) fn fold_event_into_status(event: Event, cx: &mut App) {
         Event::ConflictsResolved { .. } => (Update::ConflictsResolved, None),
         Event::TuneImported { report, .. } => (Update::Imported(report), None),
         Event::TuneReverted { report, .. } => (Update::Reverted(report), None),
-        Event::TuneStatusRead { status, .. } => (Update::TuneStatus(status), None),
+        Event::TuneStatusRead { status, .. } => (Update::TuneHealth(status), None),
         Event::WriteAccessChanged {
             writes_enabled,
             connection,

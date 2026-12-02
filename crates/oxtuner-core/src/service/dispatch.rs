@@ -1343,7 +1343,7 @@ pub(super) fn reject_project(
 /// edited value is the one that survives, and anything still left over is
 /// caught by the write gate before it reaches the ECU.
 fn reconcile_edit(project: &mut Project, op: OpId, what: &str, name: &str) {
-    if let Err(error) = project.tune_mut().reconcile_shared_bytes(name) {
+    if let Err(error) = project.tune_mut().rebind_shared_bytes(name) {
         tracing::warn!(
             %op,
             %what,

@@ -12,7 +12,7 @@ use oxtuner_core::{
     BurnReport, ConnectionTest, ConnectionView, DefinitionView, DialogView, Failure, FailureCode,
     FirmwareProbe, ImportReport, JournalEntry, LinkMode, MenuNode, OpId, PortChoice, PortView,
     ProjectView, ReadReport, RevertReport, SaveReport, SessionLogReport, SessionLogSnapshot,
-    TableView, TuneStatus, WriteReport,
+    TableView, TuneHealth, WriteReport,
 };
 use oxtuner_registry::FirmwareId;
 
@@ -159,7 +159,7 @@ pub(crate) struct CoreStatus {
     /// acknowledges it.
     pub(crate) write_halted: Option<String>,
     /// The derived write state after the last read, edit or write.
-    pub(crate) tune_status: Option<TuneStatus>,
+    pub(crate) tune_status: Option<TuneHealth>,
     /// The last verified RAM write.
     pub(crate) last_write: Option<WriteReport>,
     /// The last verified burn.
@@ -502,7 +502,7 @@ pub(super) enum Update {
     ConflictsResolved,
     Imported(ImportReport),
     Reverted(RevertReport),
-    TuneStatus(TuneStatus),
+    TuneHealth(TuneHealth),
     WriteAccess {
         enabled: bool,
         connection: Option<ConnectionView>,
@@ -720,7 +720,7 @@ impl CoreStatus {
                 self.failure = None;
                 self.tune_revision = self.tune_revision.wrapping_add(1);
             }
-            Update::TuneStatus(status) => {
+            Update::TuneHealth(status) => {
                 // Only the core knows whether a difference is still undecided.
                 if status.conflicts == 0 {
                     review_cleared = true;

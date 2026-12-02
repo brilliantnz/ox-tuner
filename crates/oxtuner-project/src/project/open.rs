@@ -12,7 +12,7 @@ use crate::flags;
 use crate::include::IncludeBases;
 use crate::load::{self};
 use crate::msq::Msq;
-use crate::sidecar::ProjectState;
+use crate::sidecar::ProjectFile;
 
 use super::{
     CONFIG_DIR, MAIN_DEFINITION, PC_VALUES_FILE, PROPERTIES_FILE, Project, ProjectError, TUNE_FILE,
@@ -258,7 +258,7 @@ impl Project {
 
         // Standalone state is memory-only: a bare tune file neither sprouts a
         // sidecar beside it nor adopts the neighbor folder's one.
-        let mut state = ProjectState::default();
+        let mut state = ProjectFile::default();
         state.set_definition(
             super::sidecar_definition_path(&root, definition_path),
             crate::hash::hex(&definition_digest),
@@ -422,8 +422,8 @@ fn snapshot_settings(msq: &Msq, project: &[(String, bool)]) -> SettingsContext {
 /// calibration data, the state file is a convenience, and the next write
 /// heals it. A sidecar from a newer build also starts fresh, but the project
 /// remembers not to overwrite it.
-fn read_state(root: &Path) -> (ProjectState, bool) {
-    match ProjectState::read(root) {
+fn read_state(root: &Path) -> (ProjectFile, bool) {
+    match ProjectFile::read(root) {
         Ok(state) => (state.unwrap_or_default(), true),
         Err(error) if error.kind() == io::ErrorKind::Unsupported => {
             tracing::warn!(
@@ -431,7 +431,7 @@ fn read_state(root: &Path) -> (ProjectState, bool) {
                 %error,
                 "the project state needs a newer build and stays untouched"
             );
-            (ProjectState::default(), false)
+            (ProjectFile::default(), false)
         }
         Err(error) => {
             tracing::debug!(
@@ -439,7 +439,7 @@ fn read_state(root: &Path) -> (ProjectState, bool) {
                 %error,
                 "the project state could not be read and starts fresh"
             );
-            (ProjectState::default(), true)
+            (ProjectFile::default(), true)
         }
     }
 }
@@ -506,7 +506,7 @@ fn property_overrides(text: &str) -> Vec<(String, bool)> {
             if item.is_empty() {
                 continue;
             }
-            overrides.push(flags::state(item));
+            overrides.push(flags::active(item));
         }
     }
 

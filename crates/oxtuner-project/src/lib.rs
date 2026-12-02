@@ -82,7 +82,7 @@ pub use project::{
     split_destination, validate_project_name,
 };
 pub use sidecar::{
-    ConnectionState, DefinitionRef, ProjectLayout, ProjectState, SIDECAR_DIR, STATE_FILE,
+    ConnectionState, DefinitionRef, ProjectFile, ProjectLayout, SIDECAR_DIR, STATE_FILE,
     STATE_SCHEMA_VERSION,
 };
 pub use xml::{Attr, Document, Element, Node, XmlError, XmlErrorKind};

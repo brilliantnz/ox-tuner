@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use oxtuner_ini::{SettingsContext, parse_str};
-use oxtuner_tune::{CellState, Tune, TuneDiff, TuneImages, TuneLayout};
+use oxtuner_tune::{CellMark, Tune, TuneDiff, TuneImages, TuneLayout};
 use proptest::prelude::*;
 
 const DEFINITION: &str = r#"
@@ -61,17 +61,17 @@ fn position(name: &str, index: usize) -> (usize, usize) {
     }
 }
 
-fn expected_state(working: f64, ram: f64, flash: f64) -> CellState {
+fn expected_state(working: f64, ram: f64, flash: f64) -> CellMark {
     // The property builds no overlays, so a difference from RAM is always an
     // unsent change; a conflict needs a read that found no decision.
     if working == ram {
         if working == flash {
-            CellState::Synced
+            CellMark::Synced
         } else {
-            CellState::InRam
+            CellMark::InRam
         }
     } else {
-        CellState::LocalDirty
+        CellMark::LocalDirty
     }
 }
 
@@ -125,10 +125,10 @@ proptest! {
     ) {
         let layout = layout();
         let baseline = Tune::new(Arc::clone(&layout));
-        let mut working = baseline.snapshot();
+        let mut working = baseline.fork_values();
         apply(&mut working, &edits);
 
-        let mut ram = baseline.snapshot();
+        let mut ram = baseline.fork_values();
         apply(&mut ram, &edits);
 
         let images = TuneImages::new(baseline, working)
@@ -145,7 +145,7 @@ proptest! {
 
         // RAM matches the working image, flash does not: every changed cell is
         // in RAM, so the aggregate must be `InRam`, never `Synced`.
-        prop_assert_eq!(images.overall_state(), CellState::InRam);
+        prop_assert_eq!(images.overall_state(), CellMark::InRam);
     }
 }
 

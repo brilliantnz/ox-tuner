@@ -20,7 +20,7 @@ use gpui_kit::{Hsla, rgb};
 #[cfg(test)]
 use gpui_kit::Rgba;
 
-use oxtuner_core::CellState;
+use oxtuner_core::CellMark;
 
 /// The heatmap's data palette: a saturated blue → cyan → green → yellow →
 /// orange → red ramp.
@@ -72,17 +72,17 @@ pub(crate) fn heat_color(minimum: f64, maximum: f64, value: f64) -> Hsla {
 
 /// The write-state dot for one cell, or `None` when the cell needs no mark.
 pub(crate) fn decoration(
-    state: CellState,
+    state: CellMark,
     changed: bool,
     danger: Hsla,
     warning: Hsla,
     info: Hsla,
 ) -> Option<Hsla> {
     match state {
-        CellState::WriteFailed | CellState::Conflict => Some(danger),
-        CellState::InRam => Some(info),
-        CellState::LocalDirty => Some(warning),
-        CellState::Synced | CellState::Unknown | CellState::NotApplicable => {
+        CellMark::WriteFailed | CellMark::Conflict => Some(danger),
+        CellMark::InRam => Some(info),
+        CellMark::LocalDirty => Some(warning),
+        CellMark::Synced | CellMark::Unknown | CellMark::NotApplicable => {
             changed.then_some(warning)
         }
     }
