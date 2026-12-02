@@ -45,8 +45,9 @@ pub(crate) struct IncludeBases {
 impl IncludeBases {
     /// Builds the ordered list, canonicalizing each directory that exists.
     ///
-    /// A directory that does not exist yet is kept as an absolute path: an
-    /// `inc/` folder may be created later, and that must invalidate the cache.
+    /// A directory that does not exist yet canonicalizes its nearest existing
+    /// ancestor and appends the missing tail, so a later `inc/` gets the same
+    /// identity instead of a stale cache entry.
     pub(crate) fn new(paths: &[PathBuf]) -> Self {
         // A fingerprint stores the winning base as u16; the invariant belongs
         // here instead of at the conversion site inside `resolve`.

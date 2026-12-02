@@ -109,26 +109,31 @@ pub(crate) struct IncludeFingerprint {
     pub(crate) base: u16,
     /// Normalized written name, so a symlinked alias keeps its own identity.
     pub(crate) path: String,
+    /// Canonical base-relative identity, so retargeting an alias is a miss even
+    /// when the two files hold the same bytes.
+    pub(crate) identity: String,
     pub(crate) sha256: Option<[u8; 32]>,
 }
 
 impl IncludeFingerprint {
     /// Fingerprints one resolver answer.
-    pub(crate) fn new(base: u16, path: &str, content: Option<&str>) -> Self {
+    pub(crate) fn new(base: u16, path: &str, identity: &str, content: Option<&str>) -> Self {
         Self {
             base,
             path: path.to_owned(),
+            identity: identity.to_owned(),
             sha256: content.map(|text| hash::sha256(text.as_bytes())),
         }
     }
 
-    /// Whether the same base still wins and the file still has the same bytes.
+    /// Whether the same base and file still win with the same bytes.
     fn matches(&self, bases: &IncludeBases) -> bool {
         match (bases.resolve(&self.path), self.sha256) {
             (None, None) => true,
             (Some(resolved), Some(expected)) => {
                 resolved.base == self.base
                     && resolved.requested == self.path
+                    && resolved.path == self.identity
                     && hash::sha256(resolved.text.as_bytes()) == expected
             }
             _ => false,
@@ -634,27 +639,33 @@ impl IncludeRecorder {
         // absence, and a file created later must miss the cache. A refused
         // name keeps a separator-normalized spelling, so both ways of writing
         // it share one cache key.
-        let (base, identity) = resolved.as_ref().map_or_else(
+        let (base, written, canonical) = resolved.as_ref().map_or_else(
             || {
-                let identity = normalize_include_name(request.path)
+                let written = normalize_include_name(request.path)
                     .unwrap_or_else(|| request.path.replace('\\', "/"));
-                (u16::MAX, identity)
+                (u16::MAX, written.clone(), written)
             },
-            |resolved| (resolved.base, resolved.requested.clone()),
+            |resolved| {
+                (
+                    resolved.base,
+                    resolved.requested.clone(),
+                    resolved.path.clone(),
+                )
+            },
         );
         let fingerprint = IncludeFingerprint::new(
             base,
-            &identity,
+            &written,
+            &canonical,
             resolved.as_ref().map(|resolved| resolved.text.as_str()),
         );
 
         let mut includes = self.includes.borrow_mut();
         // A file included twice is one input; keeping the first record is
         // enough because both resolutions saw the same bytes.
-        if !includes
-            .iter()
-            .any(|include| include.base == base && include.path == identity)
-        {
+        if !includes.iter().any(|include| {
+            include.base == base && include.path == written && include.identity == canonical
+        }) {
             includes.push(fingerprint);
         }
 

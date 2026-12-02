@@ -318,6 +318,8 @@ fn changing_an_include_in_project_inc_is_a_miss() {
 
 #[test]
 fn an_include_moving_to_a_higher_priority_base_is_a_miss() {
+    const SAME: &str = "included = scalar, U08, 2, \"shared\", 1, 0, 0, 255, 0\n";
+
     let fixture = Fixture::new("inc-priority");
     let definition = DEFINITION.replace(
         "reqFuel = scalar, U08, 0, \"ms\", 1, 0, 0, 255, 0",
@@ -326,30 +328,14 @@ fn an_include_moving_to_a_higher_priority_base_is_a_miss() {
     fs::write(fixture.definition(), definition).unwrap();
     let inc = fixture.root.join("inc");
     fs::create_dir_all(&inc).unwrap();
-    fs::write(
-        inc.join("extra.inc"),
-        "included = scalar, U08, 2, \"fromInc\", 1, 0, 0, 255, 0\n",
-    )
-    .unwrap();
+    fs::write(inc.join("extra.inc"), SAME).unwrap();
 
     let first = fixture.open();
     assert_eq!(first.definition_source(), DefinitionSource::Parsed);
-    assert_eq!(
-        first
-            .definition()
-            .constant("included")
-            .unwrap()
-            .units
-            .to_string(),
-        "fromInc"
-    );
     assert_eq!(fixture.open().definition_source(), DefinitionSource::Cache);
 
-    fs::write(
-        fixture.root.join("projectCfg/extra.inc"),
-        "included = scalar, U08, 2, \"fromConfig\", 1, 0, 0, 255, 0\n",
-    )
-    .unwrap();
+    // Only the winning base changes: both fragments hold identical bytes.
+    fs::write(fixture.root.join("projectCfg/extra.inc"), SAME).unwrap();
     let moved = fixture.open();
     assert_eq!(moved.definition_source(), DefinitionSource::Parsed);
     assert_eq!(
@@ -359,7 +345,7 @@ fn an_include_moving_to_a_higher_priority_base_is_a_miss() {
             .unwrap()
             .units
             .to_string(),
-        "fromConfig"
+        "shared"
     );
 }
 
@@ -368,6 +354,8 @@ fn an_include_moving_to_a_higher_priority_base_is_a_miss() {
 fn retargeting_a_symlinked_include_is_a_miss() {
     use std::os::unix::fs::symlink;
 
+    const SAME: &str = "included = scalar, U08, 2, \"shared\", 1, 0, 0, 255, 0\n";
+
     let fixture = Fixture::new("alias-cache");
     let definition = DEFINITION.replace(
         "reqFuel = scalar, U08, 0, \"ms\", 1, 0, 0, 255, 0",
@@ -375,31 +363,15 @@ fn retargeting_a_symlinked_include_is_a_miss() {
     );
     fs::write(fixture.definition(), definition).unwrap();
     let config = fixture.root.join("projectCfg");
-    fs::write(
-        config.join("first.inc"),
-        "included = scalar, U08, 2, \"first\", 1, 0, 0, 255, 0\n",
-    )
-    .unwrap();
-    fs::write(
-        config.join("second.inc"),
-        "included = scalar, U08, 2, \"second\", 1, 0, 0, 255, 0\n",
-    )
-    .unwrap();
+    fs::write(config.join("first.inc"), SAME).unwrap();
+    fs::write(config.join("second.inc"), SAME).unwrap();
     symlink(config.join("first.inc"), config.join("alias.inc")).unwrap();
 
     let first = fixture.open();
     assert_eq!(first.definition_source(), DefinitionSource::Parsed);
-    assert_eq!(
-        first
-            .definition()
-            .constant("included")
-            .unwrap()
-            .units
-            .to_string(),
-        "first"
-    );
     assert_eq!(fixture.open().definition_source(), DefinitionSource::Cache);
 
+    // Only the canonical target changes: both files hold identical bytes.
     fs::remove_file(config.join("alias.inc")).unwrap();
     symlink(config.join("second.inc"), config.join("alias.inc")).unwrap();
     let retargeted = fixture.open();
@@ -411,7 +383,7 @@ fn retargeting_a_symlinked_include_is_a_miss() {
             .unwrap()
             .units
             .to_string(),
-        "second"
+        "shared"
     );
 }
 

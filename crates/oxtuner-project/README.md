@@ -23,7 +23,9 @@ flowchart LR
 - A definition picked by path searches its directory, then that directory's
   `inc/`.
 - Creation uses the same pair beside the picked file and copies every resolved
-  include into the new project's `inc/`, preserving its base-relative name.
+  include into the new project's `inc/` under its normalized written name. Only
+  includes reached under the chosen settings are copied: a fragment behind an
+  inactive `#if` branch is not present in the created project.
 
 No install-wide folder is searched. Definitions are user-supplied and the
 project ships no bundled fragments. A symlink that leaves a search base is
@@ -32,9 +34,11 @@ aliases are covered by Unix tests; the equivalent Windows setup needs developer
 mode or elevated privileges and is left to manual verification.
 
 The cache key hashes the ordered base list. The cache header then fingerprints
-each resolved include's winning base, normalized name and content hash, so
-editing or moving an include is a cache miss. Derived caches stay disposable:
-delete the cache folder instead of bumping a format version.
+each resolved include's winning base, normalized name, canonical identity and
+content hash, so editing, moving or retargeting an include is a cache miss.
+Existing cache envelopes miss and rebuild; `CACHE_FORMAT_VERSION` stays pinned
+and derived caches remain disposable: delete the cache folder instead of bumping
+a format version.
 
 ## Checks
 

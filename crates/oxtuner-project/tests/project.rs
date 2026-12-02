@@ -3012,6 +3012,37 @@ page = 1
 }
 
 #[test]
+fn inspecting_a_definition_reads_groups_from_an_include() {
+    const INSPECT_BASE: &str = r#"
+[MegaTune]
+signature = "speeduino 202501"
+
+[Constants]
+nPages = 1
+pageSize = 64
+page = 1
+#include settings.inc
+"#;
+    let sandbox = TempDir::new("inspect-inc-groups");
+    let ini_path = sandbox.definition(INSPECT_BASE);
+    sandbox.write(
+        "inc/settings.inc",
+        "[SettingGroups]\nsettingGroup = from_fragment, \"From Fragment\"\nsettingOption = DEFAULT, \"One\"\n",
+    );
+
+    let preview = inspect_definition(&ini_path).expect("the include resolves in inc/");
+
+    assert!(
+        preview
+            .groups
+            .iter()
+            .any(|group| group.name == "from_fragment"),
+        "{:?}",
+        preview.groups
+    );
+}
+
+#[test]
 fn inspecting_a_definition_with_a_resolvable_include_succeeds() {
     let sandbox = TempDir::new("inspect-inc");
     let ini_path = sandbox.definition(MAIN_DEFINITION);
