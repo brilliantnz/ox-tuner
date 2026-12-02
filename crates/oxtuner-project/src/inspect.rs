@@ -11,6 +11,7 @@ use std::path::Path;
 
 use oxtuner_ini::SettingsContext;
 
+use crate::include::IncludeBases;
 use crate::project::{ProjectError, accepts_definition};
 
 /// What the wizard needs to know about a definition before it creates a
@@ -69,9 +70,8 @@ pub struct SettingOptionPreview {
 ///
 /// Returns [`ProjectError::DefinitionNotIni`] when the path is not a `.ini`
 /// file, [`ProjectError::Io`] when it cannot be read, [`ProjectError::Ini`]
-/// when it does not parse, and [`ProjectError::DefinitionNeedsIncludes`] when it
-/// pulls in `#include` files, because creation copies one file and would build
-/// a project that opens with pages missing.
+/// when it does not parse, and [`ProjectError::DefinitionNeedsIncludes`] when a
+/// name cannot be resolved beside the definition or in its `inc/` folder.
 pub fn inspect_definition(path: &Path) -> Result<DefinitionPreview, ProjectError> {
     if !accepts_definition(path) {
         return Err(ProjectError::DefinitionNotIni {
@@ -85,20 +85,28 @@ pub fn inspect_definition(path: &Path) -> Result<DefinitionPreview, ProjectError
     })?;
     let text = oxtuner_ini::source::decode(&bytes).text;
 
-    // One-shot inspection: the included content is not needed to show the
-    // signature and the setting groups, and creation refuses includes anyway.
-    let includes = RefCell::new(Vec::new());
+    // Includes beside the picked definition (or in its `inc/`) are real inputs
+    // to the preview: they can declare setting groups the wizard must show.
+    let bases = IncludeBases::beside(path);
+    let missing = RefCell::new(Vec::new());
     let resolver = |request: oxtuner_ini::IncludeRequest<'_>| {
-        includes.borrow_mut().push(request.path.to_owned());
-        None
+        if let Some(resolved) = bases.resolve(request.path) {
+            Some(oxtuner_ini::Include {
+                path: resolved.path,
+                text: resolved.text,
+            })
+        } else {
+            missing.borrow_mut().push(request.path.to_owned());
+            None
+        }
     };
     let definition =
         oxtuner_ini::parse_str_with_includes(&text, &SettingsContext::new(), &resolver)
             .map_err(ProjectError::Ini)?;
 
-    let includes = includes.into_inner();
-    if !includes.is_empty() {
-        return Err(ProjectError::DefinitionNeedsIncludes { names: includes });
+    let missing = missing.into_inner();
+    if !missing.is_empty() {
+        return Err(ProjectError::DefinitionNeedsIncludes { names: missing });
     }
 
     Ok(DefinitionPreview::of(&definition))
@@ -246,7 +254,7 @@ celsius_only = scalar, U08, 8, "", 1, 0, 0, 255, 0
     }
 
     #[test]
-    fn a_definition_with_includes_is_refused_like_creation_refuses_it() {
+    fn a_definition_with_an_unresolved_include_is_refused() {
         let path = write(
             "includes.ini",
             &format!("{DEFINITION}\n#include \"extra.ini\"\n"),

@@ -8,6 +8,7 @@ use std::path::Path;
 
 use super::open::settings_overrides;
 use super::*;
+use crate::include::read_include;
 
 #[test]
 fn a_folder_without_projectcfg_is_not_a_project() {

@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use oxtuner_project::hash::{hex, sha256};
 use oxtuner_project::{
     ConnectionSeed, CreateRequest, IssueKind, Project, ProjectError, ProjectLayout, ProjectState,
-    TUNE_FILE, WritePolicy,
+    TUNE_FILE, WritePolicy, inspect_definition,
 };
 use uuid::Uuid;
 
@@ -625,6 +625,28 @@ fn a_standalone_tune_resolves_its_includes() {
         project.definition().constant("fromInclude").is_some(),
         "a standalone open must resolve its includes"
     );
+}
+
+#[test]
+fn a_standalone_tune_resolves_an_include_from_inc() {
+    let dir = TempDir::new("standalone-inc");
+    dir.write(
+        "standalone.ini",
+        "[MegaTune]\nsignature = \"speeduino 202501\"\n[Constants]\nnPages = 1\npageSize = 64\npage = 1\n#include extra.inc\n",
+    );
+    dir.write(
+        "inc/extra.inc",
+        "fromInclude = scalar, U08, 0, \"\", 1, 0, 0, 255, 0\n",
+    );
+    dir.write("tune.msq", STANDALONE_TUNE);
+
+    let project = Project::open_standalone(
+        dir.path().join("tune.msq"),
+        dir.path().join("standalone.ini"),
+    )
+    .expect("the tune opens");
+
+    assert!(project.definition().constant("fromInclude").is_some());
 }
 
 #[cfg(unix)]
@@ -2765,7 +2787,244 @@ fn a_standalone_tune_ignores_a_neighboring_sidecar() {
 }
 
 #[test]
-fn creating_a_project_refuses_a_definition_with_includes() {
+fn an_include_in_project_inc_resolves_on_open() {
+    let dir = TempDir::new("inc-open");
+    dir.write("projectCfg/mainController.ini", MAIN_DEFINITION);
+    dir.write("inc/page2.ini", PAGE_TWO);
+    dir.write(TUNE_FILE, TUNE);
+
+    let project = Project::open(dir.path()).expect("the project opens");
+
+    assert_eq!(project.definition().pages.len(), 2);
+    assert!(project.definition().constant("b").is_some());
+}
+
+#[test]
+fn project_config_wins_over_inc_for_the_same_include() {
+    let dir = TempDir::new("inc-order");
+    dir.write("projectCfg/mainController.ini", MAIN_DEFINITION);
+    dir.write("projectCfg/page2.ini", PAGE_TWO);
+    dir.write(
+        "inc/page2.ini",
+        "page = 2\nfromInc = scalar, U08, 0, \"\", 1, 0, 0, 255, 0\n",
+    );
+    dir.write(TUNE_FILE, TUNE);
+
+    let project = Project::open(dir.path()).expect("the project opens");
+
+    assert!(project.definition().constant("b").is_some());
+    assert!(
+        project.definition().constant("fromInc").is_none(),
+        "projectCfg is searched before inc"
+    );
+}
+
+#[test]
+fn creating_a_project_copies_resolved_includes_into_inc() {
+    let sandbox = TempDir::new("create-inc");
+    let ini_path = sandbox.definition(MAIN_DEFINITION);
+    sandbox.write("page2.ini", PAGE_TWO);
+    let request = CreateRequest {
+        parent: sandbox.path().to_path_buf(),
+        name: "Copied".to_owned(),
+        ini_path,
+        expected_signature: None,
+        settings: Vec::new(),
+        connection: None,
+        layout: ProjectLayout::default(),
+        write_stamp: None,
+    };
+
+    let project = Project::create(&request).expect("the include is copied into inc");
+    let root = sandbox.path().join("Copied");
+    assert!(root.join("inc/page2.ini").exists());
+    assert_eq!(project.definition().pages.len(), 2);
+    assert!(
+        Project::open(&root)
+            .expect("the created project opens")
+            .definition()
+            .constant("b")
+            .is_some()
+    );
+}
+
+#[test]
+fn creating_a_project_resolves_includes_from_the_picked_inc_folder() {
+    let sandbox = TempDir::new("create-inc-source");
+    let ini_path = sandbox.definition(MAIN_DEFINITION);
+    sandbox.write("inc/page2.ini", PAGE_TWO);
+    let request = CreateRequest {
+        parent: sandbox.path().to_path_buf(),
+        name: "FromInc".to_owned(),
+        ini_path,
+        expected_signature: None,
+        settings: Vec::new(),
+        connection: None,
+        layout: ProjectLayout::default(),
+        write_stamp: None,
+    };
+
+    Project::create(&request).expect("the include resolves in inc/");
+    let root = sandbox.path().join("FromInc");
+    assert!(root.join("inc/page2.ini").exists());
+    assert!(
+        Project::open(&root)
+            .expect("the created project opens")
+            .definition()
+            .constant("b")
+            .is_some()
+    );
+}
+
+#[test]
+fn creating_a_project_copies_a_nested_include() {
+    const NESTED: &str = r#"
+[MegaTune]
+signature = "speeduino 202501"
+
+[Constants]
+nPages = 1
+pageSize = 64
+page = 1
+#include engine/pins.inc
+"#;
+    let sandbox = TempDir::new("create-nested-inc");
+    let ini_path = sandbox.definition(NESTED);
+    sandbox.write(
+        "inc/engine/pins.inc",
+        "fromNested = scalar, U08, 0, \"\", 1, 0, 0, 255, 0\n",
+    );
+    let request = CreateRequest {
+        parent: sandbox.path().to_path_buf(),
+        name: "Nested".to_owned(),
+        ini_path,
+        expected_signature: None,
+        settings: Vec::new(),
+        connection: None,
+        layout: ProjectLayout::default(),
+        write_stamp: None,
+    };
+
+    Project::create(&request).expect("the nested include resolves");
+
+    let root = sandbox.path().join("Nested");
+    assert!(root.join("inc/engine/pins.inc").exists());
+    assert!(
+        Project::open(&root)
+            .expect("the created project opens")
+            .definition()
+            .constant("fromNested")
+            .is_some()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn creating_a_project_preserves_a_symlinked_include_name() {
+    use std::os::unix::fs::symlink;
+
+    const ALIAS: &str = r#"
+[MegaTune]
+signature = "speeduino 202501"
+
+[Constants]
+nPages = 1
+pageSize = 64
+page = 1
+#include alias.inc
+"#;
+    let sandbox = TempDir::new("create-alias");
+    let ini_path = sandbox.definition(ALIAS);
+    sandbox.write(
+        "real.inc",
+        "fromAlias = scalar, U08, 0, \"\", 1, 0, 0, 255, 0\n",
+    );
+    symlink(
+        sandbox.path().join("real.inc"),
+        sandbox.path().join("alias.inc"),
+    )
+    .expect("the alias is creatable");
+    let request = CreateRequest {
+        parent: sandbox.path().to_path_buf(),
+        name: "Alias".to_owned(),
+        ini_path,
+        expected_signature: None,
+        settings: Vec::new(),
+        connection: None,
+        layout: ProjectLayout::default(),
+        write_stamp: None,
+    };
+
+    Project::create(&request).expect("the alias resolves and is copied under its written name");
+
+    let root = sandbox.path().join("Alias");
+    assert!(root.join("inc/alias.inc").exists());
+    assert!(
+        Project::open(&root)
+            .expect("the created project opens")
+            .definition()
+            .constant("fromAlias")
+            .is_some()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn creating_a_project_copies_two_names_for_one_symlinked_file() {
+    use std::os::unix::fs::symlink;
+
+    const ALIASES: &str = r#"
+[MegaTune]
+signature = "speeduino 202501"
+
+[Constants]
+nPages = 1
+pageSize = 64
+page = 1
+#include real.inc
+#include alias.inc
+"#;
+    let sandbox = TempDir::new("create-two-alias-names");
+    let ini_path = sandbox.definition(ALIASES);
+    sandbox.write("real.inc", "page = 1\n");
+    symlink(
+        sandbox.path().join("real.inc"),
+        sandbox.path().join("alias.inc"),
+    )
+    .expect("the alias is creatable");
+    let request = CreateRequest {
+        parent: sandbox.path().to_path_buf(),
+        name: "TwoNames".to_owned(),
+        ini_path,
+        expected_signature: None,
+        settings: Vec::new(),
+        connection: None,
+        layout: ProjectLayout::default(),
+        write_stamp: None,
+    };
+
+    Project::create(&request).expect("both written names are copied");
+
+    let inc = sandbox.path().join("TwoNames/inc");
+    assert!(inc.join("real.inc").exists());
+    assert!(inc.join("alias.inc").exists());
+    Project::open(sandbox.path().join("TwoNames")).expect("the created project opens");
+}
+
+#[test]
+fn inspecting_a_definition_with_a_resolvable_include_succeeds() {
+    let sandbox = TempDir::new("inspect-inc");
+    let ini_path = sandbox.definition(MAIN_DEFINITION);
+    sandbox.write("page2.ini", PAGE_TWO);
+
+    let preview =
+        inspect_definition(&ini_path).expect("the include resolves beside the definition");
+
+    assert_eq!(preview.signature, "speeduino 202501");
+}
+
+#[test]
+fn creating_a_project_refuses_an_unresolved_include() {
     const INCLUDING: &str = r#"
 [MegaTune]
 signature = "speeduino 202501"
@@ -2788,10 +3047,14 @@ page = 1
         layout: ProjectLayout::default(),
         write_stamp: None,
     };
-    let error = Project::create(&request).expect_err("an include cannot be copied");
+    let error = Project::create(&request).expect_err("the name cannot be resolved");
     assert!(
         matches!(&error, ProjectError::DefinitionNeedsIncludes { names } if names == &["page2.ini"]),
         "{error}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "cannot resolve #include page2.ini beside the definition or in its inc/ folder"
     );
     assert!(!sandbox.path().join("Includes").exists());
 }

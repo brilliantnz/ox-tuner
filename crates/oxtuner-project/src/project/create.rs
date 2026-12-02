@@ -2,9 +2,9 @@
 //!
 //! Creation scaffolds the reference layout (ADR-0007): `CurrentTune.msq`
 //! generated from the definition's defaults, `projectCfg/mainController.ini`
-//! copied from the user-supplied file, a minimal `project.properties`, empty
-//! `dashboard/` and `TuneView/` folders, and a fresh
-//! `.oxtuner/project.json`. The definition is parsed and the files are built
+//! copied from the user-supplied file, any `#include` files copied into
+//! `inc/`, a minimal `project.properties`, empty `dashboard/` and `TuneView/`
+//! folders, and a fresh `.oxtuner/project.json`. The definition is parsed and the files are built
 //! before anything is written, and a failure past that point removes the
 //! project folder creation made. A parent folder created for it to sit in
 //! stays: deleting an ancestor the user may be using is worse than a leftover
@@ -18,6 +18,7 @@ use oxtuner_ini::SettingsContext;
 use uuid::Uuid;
 
 use super::{CONFIG_DIR, MAIN_DEFINITION, PROPERTIES_FILE, Project, ProjectError, TUNE_FILE};
+use crate::include::{INCLUDE_DIR, IncludeBases, IncludeFile};
 use crate::msq::{Msq, ScaffoldOptions, WritePolicy};
 use crate::sidecar::ProjectLayout;
 
@@ -225,7 +226,7 @@ impl Project {
             "definition read for the new project"
         );
 
-        let definition = parse_definition(request, &ini_bytes)?;
+        let (definition, includes) = parse_definition(request, &ini_bytes)?;
 
         Ok(PreparedProject {
             request: request.clone(),
@@ -233,6 +234,7 @@ impl Project {
             root,
             ini_bytes,
             definition,
+            includes,
         })
     }
 
@@ -273,6 +275,16 @@ impl Project {
 
         for dir in SCAFFOLD_DIRS {
             create_tracked(written, root.join(dir))?;
+        }
+
+        // Includes are resolved from `<root>/inc/`, so the tree copied here is
+        // the same tree the opened project will read back.
+        for file in &built.includes {
+            let path = root.join(INCLUDE_DIR).join(&file.path);
+            if let Some(parent) = path.parent() {
+                create_tracked(written, parent.to_path_buf())?;
+            }
+            write_tracked(written, path, &file.bytes)?;
         }
 
         tracing::debug!(
@@ -326,6 +338,7 @@ pub struct PreparedProject {
     root: PathBuf,
     ini_bytes: Vec<u8>,
     definition: oxtuner_ini::Definition,
+    includes: Vec<IncludeFile>,
 }
 
 impl PreparedProject {
@@ -410,15 +423,14 @@ impl PreparedProject {
         // A project's identity is its own, so the writing phase mints it. It is
         // written once and never regenerated, because the properties file is
         // not rewritten on save.
-        let ecu_uid = Uuid::new_v4().to_string();
         let built = build_scaffold(
             &self.name,
             &self.request,
             &self.definition,
+            &self.includes,
             seed,
             policy,
             firmware_text,
-            &ecu_uid,
         )?;
 
         // The target was checked in `prepare`; `create_dir` makes that check
@@ -463,6 +475,7 @@ struct BuiltScaffold {
     tune_bytes: Vec<u8>,
     properties: String,
     backup: String,
+    includes: Vec<IncludeFile>,
 }
 
 /// Parses the definition creation will copy.
@@ -471,12 +484,14 @@ struct BuiltScaffold {
 /// `<settings>` entry a saved tune carries. The parser only sees the names as
 /// `#if` conditions, so it is given the request as written.
 ///
-/// Creation copies one file. A definition that pulls in more would open with
-/// those pages missing, so it is refused instead of half-built.
+/// Includes resolve beside the picked definition or in its `inc/` folder.
+/// Every resolved file is copied into the new project's `inc/`; a name that
+/// resolves in neither place is refused instead of building a half-defined
+/// project.
 fn parse_definition(
     request: &CreateRequest,
     ini_bytes: &[u8],
-) -> Result<oxtuner_ini::Definition, ProjectError> {
+) -> Result<(oxtuner_ini::Definition, Vec<IncludeFile>), ProjectError> {
     let overrides: Vec<(String, bool)> = request
         .settings
         .iter()
@@ -486,19 +501,30 @@ fn parse_definition(
         .collect();
     let settings = SettingsContext::new().with_overrides(overrides);
 
-    // The parser resolves `#include` through a `Fn` resolver, so the names
-    // it asks for are recorded through interior mutability. The base is the
-    // project's own config folder, which does not exist yet: an include can
-    // never resolve there, and recording the name is what refuses it.
     let text = oxtuner_ini::source::decode(ini_bytes).text;
-    let includes = RefCell::new(Vec::new());
-    let config = request.root().join(CONFIG_DIR);
-    let resolver = |request: oxtuner_ini::IncludeRequest<'_>| {
-        includes.borrow_mut().push(request.path.to_owned());
-        super::read_include(&config, request.path).map(|text| oxtuner_ini::Include {
-            path: request.path.to_owned(),
-            text,
-        })
+    let bases = IncludeBases::beside(&request.ini_path);
+    let files = RefCell::new(Vec::new());
+    let missing = RefCell::new(Vec::new());
+    let resolver = |include: oxtuner_ini::IncludeRequest<'_>| {
+        if let Some(resolved) = bases.resolve(include.path) {
+            let mut files = files.borrow_mut();
+            if !files
+                .iter()
+                .any(|file: &IncludeFile| file.path == resolved.requested)
+            {
+                files.push(IncludeFile {
+                    path: resolved.requested.clone(),
+                    bytes: resolved.bytes.clone(),
+                });
+            }
+            Some(oxtuner_ini::Include {
+                path: resolved.path,
+                text: resolved.text,
+            })
+        } else {
+            missing.borrow_mut().push(include.path.to_owned());
+            None
+        }
     };
     let definition = oxtuner_ini::parse_str_with_includes(&text, &settings, &resolver)
         .map_err(ProjectError::Ini)?;
@@ -510,9 +536,9 @@ fn parse_definition(
         "definition parsed for the new project"
     );
 
-    let includes = includes.into_inner();
-    if !includes.is_empty() {
-        return Err(ProjectError::DefinitionNeedsIncludes { names: includes });
+    let missing = missing.into_inner();
+    if !missing.is_empty() {
+        return Err(ProjectError::DefinitionNeedsIncludes { names: missing });
     }
 
     if let Some(expected) = &request.expected_signature
@@ -524,7 +550,7 @@ fn parse_definition(
         });
     }
 
-    Ok(definition)
+    Ok((definition, files.into_inner()))
 }
 
 /// Builds every file's bytes in memory from a parsed definition.
@@ -536,11 +562,12 @@ fn build_scaffold(
     name: &str,
     request: &CreateRequest,
     definition: &oxtuner_ini::Definition,
+    includes: &[IncludeFile],
     seed: Option<&oxtuner_tune::Tune>,
     policy: WritePolicy,
     firmware_text: Option<&str>,
-    ecu_uid: &str,
 ) -> Result<BuiltScaffold, ProjectError> {
+    let ecu_uid = Uuid::new_v4().to_string();
     let flags = chosen_flags(definition, &request.settings);
     let document = Msq::scaffold(
         definition,
@@ -568,7 +595,7 @@ fn build_scaffold(
         definition,
         &flags,
         firmware_text,
-        ecu_uid,
+        &ecu_uid,
         seed.is_some(),
     );
     let backup = backup_properties_text(name, request, &flags);
@@ -577,6 +604,7 @@ fn build_scaffold(
         tune_bytes,
         properties,
         backup,
+        includes: includes.to_vec(),
     })
 }
 

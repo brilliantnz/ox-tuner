@@ -114,9 +114,10 @@ pub enum ProjectError {
         /// The path that was picked.
         path: PathBuf,
     },
-    /// The definition pulls in `#include` files that creation cannot copy.
+    /// The definition names `#include` files that cannot be resolved beside it
+    /// or in its `inc/` folder.
     DefinitionNeedsIncludes {
-        /// The include names the definition asked for.
+        /// Include names that could not be resolved.
         names: Vec<String>,
     },
     /// A file could not be read or written.
@@ -204,7 +205,7 @@ impl fmt::Display for ProjectError {
             }
             Self::DefinitionNeedsIncludes { names } => write!(
                 formatter,
-                "the definition includes {}; copy the whole definition folder instead",
+                "cannot resolve #include {} beside the definition or in its inc/ folder",
                 names.join(", ")
             ),
             Self::Io { path, source } => write!(formatter, "{}: {source}", path.display()),
@@ -333,8 +334,6 @@ pub use create::{
     ConnectionSeed, CreateRequest, PreparedProject, accepts_definition, ensure_target_free,
     split_destination, validate_project_name,
 };
-pub(crate) use open::{normalize_include_name, read_include, read_include_canonical};
-
 /// The definition path as stored in the sidecar: relative to the project root.
 fn sidecar_definition_path(root: &Path, definition: &Path) -> String {
     definition
