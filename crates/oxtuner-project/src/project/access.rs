@@ -36,7 +36,7 @@ impl Project {
     }
 
     /// Whether this is a project folder (as opposed to standalone).
-    pub fn is_in_project(&self) -> bool {
+    pub fn is_folder(&self) -> bool {
         self.in_folder
     }
 

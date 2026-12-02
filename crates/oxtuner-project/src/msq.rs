@@ -79,14 +79,14 @@ fn page_address(element: &Element) -> Option<EntryPage> {
     reason = "an entry is either a constant or a PC variable"
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EntryKind {
+pub enum MsqEntryKind {
     /// A calibration constant.
     Constant,
     /// A PC-side variable.
     PcVariable,
 }
 
-impl EntryKind {
+impl MsqEntryKind {
     /// The element name in the file.
     pub const fn element(self) -> &'static str {
         match self {
@@ -98,11 +98,11 @@ impl EntryKind {
 
 /// One value entry, with its text decoded but not interpreted.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Entry {
+pub struct MsqEntry {
     /// Where the entry lives.
     pub page: EntryPage,
     /// What kind of entry it is.
-    pub kind: EntryKind,
+    pub kind: MsqEntryKind,
     /// Name as written (empty when the file omitted it).
     pub name: String,
     /// Value text with surrounding whitespace removed and entities decoded.
@@ -115,7 +115,7 @@ pub struct Entry {
     pub digits: Option<u8>,
 }
 
-impl Entry {
+impl MsqEntry {
     /// Whether the file omitted the name.
     pub fn is_nameless(&self) -> bool {
         self.name.is_empty()
@@ -547,7 +547,7 @@ pub(crate) struct ScaffoldOptions<'a> {
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WritePolicy {
-    /// Every representable constant, with the current image values.
+    /// Page constants the image backs, with the ECU's current values.
     ///
     /// A seeded scaffold writes the page constants the image holds, but leaves
     /// out a value the definition offers only as the hidden `"INVALID"` label:
@@ -555,19 +555,19 @@ pub enum WritePolicy {
     /// label would pin a byte the default should replace on the next open. A PC
     /// variable is written only when the definition gives it a default, because
     /// no controller image backs one.
-    Full,
+    ControllerImage,
     /// Only the values the reference writer stores for a new from-INI tune.
     ///
     /// This policy reads inclusion from the tune's values, so it is only
     /// meaningful without a seed: a seeded sparse scaffold would materialize
     /// the zero-default arrays the reference leaves implicit.
-    SparseFromDefaults,
+    SparseDefaults,
 }
 
 /// Whether a scaffold writes `spec` under `policy`.
 ///
 /// `seeded` says whether a controller image backs the tune, which decides what
-/// a full scaffold does with a value the definition marks `INVALID`.
+/// a controller-image scaffold does with a value the definition marks `INVALID`.
 fn writes_entry(
     policy: WritePolicy,
     seeded: bool,
@@ -589,7 +589,7 @@ fn writes_entry(
             // Without an image there is nothing to preserve: a field the
             // reference writer marks non-persistent would only add an entry no
             // controller value backs.
-            WritePolicy::Full => {
+            WritePolicy::ControllerImage => {
                 if seeded {
                     // A value the definition offers only as the hidden
                     // `"INVALID"` label is not a tuning value. The reference
@@ -601,7 +601,7 @@ fn writes_entry(
                     !invalid_first(definition, spec)
                 }
             }
-            WritePolicy::SparseFromDefaults => {
+            WritePolicy::SparseDefaults => {
                 // Page scalars stay implicit and resolve from the definition on
                 // open; only arrays with a non-zero default are materialized.
                 let is_array = matches!(spec.shape, EntryShape::Array { .. });
@@ -723,8 +723,8 @@ fn user_non_zero(spec: &VariableSpec, values: &Values) -> bool {
 /// with unwritten bytes at its top.
 ///
 /// The filler is a zero array named after the **file** page number, which is
-/// one lower than the INI page. It only exists in the full policy: a sparse
-/// tune carries no constants whose layout would expose a gap.
+/// one lower than the INI page. It only exists in the controller-image policy:
+/// a sparse tune carries no constants whose layout would expose a gap.
 fn add_page_fillers(pages: &mut BTreeMap<u16, Vec<Element>>, layout: &TuneLayout) {
     for page_layout in layout.pages() {
         let msq_page = page_layout.page.to_msq().get();
@@ -831,8 +831,8 @@ fn scaffold_entries(
         };
 
         let tag = match spec.ini_page() {
-            Some(_) => EntryKind::Constant,
-            None => EntryKind::PcVariable,
+            Some(_) => MsqEntryKind::Constant,
+            None => MsqEntryKind::PcVariable,
         };
         let element = entry_element(spec, definition, tag, &text);
 
@@ -852,8 +852,9 @@ impl Msq {
     /// The document mirrors what the reference writer produces: an unnumbered
     /// PC page first, one numbered page per definition page carrying the
     /// definition's page sizes, and a `<settings>` snapshot of the active
-    /// flags. `policy` decides which entries are materialized; the full policy
-    /// also adds the reference writer's `UNALLOCATED_TOP_<page>` fillers.
+    /// flags. `policy` decides which entries are materialized; the
+    /// controller-image policy also adds the reference writer's
+    /// `UNALLOCATED_TOP_<page>` fillers.
     ///
     /// Presentation attributes are evaluated against the definition's declared
     /// defaults for an unseeded scaffold, and against the ECU image for a
@@ -890,7 +891,7 @@ impl Msq {
             firmware_text,
         } = options;
 
-        if policy == WritePolicy::SparseFromDefaults && seed.is_some() {
+        if policy == WritePolicy::SparseDefaults && seed.is_some() {
             return Err(MsqError::SeedRejected {
                 reason: "a sparse scaffold has no ECU image to seed".to_owned(),
             });
@@ -925,7 +926,7 @@ impl Msq {
         let layout = Arc::clone(tune.layout());
         let (pc_entries, mut pages) = scaffold_entries(definition, &layout, &tune, policy, seeded);
 
-        if policy == WritePolicy::Full {
+        if policy == WritePolicy::ControllerImage {
             add_page_fillers(&mut pages, &layout);
         }
 
@@ -1132,7 +1133,7 @@ impl Msq {
     }
 
     /// Every value entry: the PC pages first, then numbered pages in file order.
-    pub fn entries(&self) -> Vec<Entry> {
+    pub fn entries(&self) -> Vec<MsqEntry> {
         let mut entries = Vec::new();
         for page in self.page_elements() {
             // A malformed number is not silently treated as page 0; the
@@ -1142,11 +1143,11 @@ impl Msq {
             };
             for element in page.child_elements() {
                 let kind = match element.name.as_str() {
-                    "constant" => EntryKind::Constant,
-                    "pcVariable" => EntryKind::PcVariable,
+                    "constant" => MsqEntryKind::Constant,
+                    "pcVariable" => MsqEntryKind::PcVariable,
                     _ => continue,
                 };
-                entries.push(Entry {
+                entries.push(MsqEntry {
                     page: address,
                     kind,
                     name: element.attr("name").unwrap_or_default().to_owned(),
@@ -1333,7 +1334,7 @@ impl Msq {
     pub fn set_entry_text(
         &mut self,
         page: EntryPage,
-        kind: EntryKind,
+        kind: MsqEntryKind,
         name: &str,
         text: &str,
     ) -> Result<(), MsqError> {
@@ -1383,7 +1384,7 @@ impl Msq {
 
     /// Whether the document carries one entry.
     #[must_use]
-    pub fn has_entry(&self, page: EntryPage, kind: EntryKind, name: &str) -> bool {
+    pub fn has_entry(&self, page: EntryPage, kind: MsqEntryKind, name: &str) -> bool {
         let Some(root) = self.root() else {
             return false;
         };
@@ -1412,7 +1413,7 @@ impl Msq {
     /// A constant whose bytes another constant covers is a view and must not
     /// survive in a saved file: another tool would apply it after the owner and
     /// read a different tune. A document without the entry is not an error.
-    pub fn remove_entry(&mut self, page: EntryPage, kind: EntryKind, name: &str) {
+    pub fn remove_entry(&mut self, page: EntryPage, kind: MsqEntryKind, name: &str) {
         let Some(root) = self.root_mut() else {
             return;
         };
@@ -1477,7 +1478,7 @@ impl Msq {
     pub fn put_entry_text(
         &mut self,
         page: EntryPage,
-        kind: EntryKind,
+        kind: MsqEntryKind,
         name: &str,
         text: &str,
     ) -> Result<(), MsqError> {
@@ -1531,7 +1532,7 @@ impl Msq {
     pub(crate) fn format_entry(
         &self,
         page: EntryPage,
-        kind: EntryKind,
+        kind: MsqEntryKind,
         spec: &VariableSpec,
         definition: &Definition,
         values: &Values,
@@ -1562,7 +1563,7 @@ impl Msq {
     fn entry_cell_indent(
         &self,
         page: EntryPage,
-        kind: EntryKind,
+        kind: MsqEntryKind,
         name: &str,
     ) -> Option<load::CellIndent> {
         let page_element = self.page_element(page)?;
@@ -1619,7 +1620,7 @@ fn page_write_indent(page: &Element) -> (String, String) {
 fn entry_element(
     spec: &VariableSpec,
     definition: &Definition,
-    kind: EntryKind,
+    kind: MsqEntryKind,
     text: &str,
 ) -> Element {
     let cols_text;
@@ -1918,7 +1919,7 @@ mod tests {
 
         assert_eq!(entries.len(), 6);
         assert_eq!(entries[0].page, EntryPage::Pc);
-        assert_eq!(entries[0].kind, EntryKind::PcVariable);
+        assert_eq!(entries[0].kind, MsqEntryKind::PcVariable);
         assert_eq!(entries[2].page, EntryPage::Numbered(MsqPage::new(0)));
         assert_eq!(entries[2].name, "reqFuel");
         assert_eq!(entries[3].value, "\"TPS\"");
@@ -1951,7 +1952,7 @@ mod tests {
 
         msq.set_entry_text(
             EntryPage::Numbered(MsqPage::new(0)),
-            EntryKind::Constant,
+            MsqEntryKind::Constant,
             "a",
             "2.0",
         )
@@ -2002,7 +2003,7 @@ mod tests {
         let mut msq = Msq::parse(source.as_bytes()).expect("parses");
         msq.set_entry_text(
             EntryPage::Numbered(MsqPage::new(0)),
-            EntryKind::Constant,
+            MsqEntryKind::Constant,
             "a",
             "2.0",
         )
@@ -2030,7 +2031,7 @@ mod tests {
         let mut msq = sample();
         msq.set_entry_text(
             EntryPage::Numbered(MsqPage::new(0)),
-            EntryKind::Constant,
+            MsqEntryKind::Constant,
             "reqFuel",
             "16.2",
         )
@@ -2051,7 +2052,7 @@ mod tests {
         assert_eq!(
             msq.set_entry_text(
                 EntryPage::Numbered(MsqPage::new(0)),
-                EntryKind::Constant,
+                MsqEntryKind::Constant,
                 "missing",
                 "1.0",
             ),
@@ -2141,7 +2142,8 @@ mod tests {
     #[test]
     fn scaffold_emits_a_document_that_checks_clean() {
         let definition = scaffold_definition();
-        let msq = scaffold(&definition, None, WritePolicy::Full).expect("defaults scaffold");
+        let msq =
+            scaffold(&definition, None, WritePolicy::ControllerImage).expect("defaults scaffold");
 
         let info = msq.version_info().expect("the header is present");
         assert_eq!(info.file_format, "5.0");
@@ -2191,7 +2193,8 @@ mod tests {
         seed.set_image_raw("table", 3, 9.0).expect("seeded");
         seed.set_image_raw("rpmhigh", 0, 12_345.0).expect("seeded");
 
-        let msq = scaffold(&definition, Some(&seed), WritePolicy::Full).expect("seeded scaffold");
+        let msq = scaffold(&definition, Some(&seed), WritePolicy::ControllerImage)
+            .expect("seeded scaffold");
         let bytes = msq.save().expect("the scaffold serializes");
         let reparsed = Msq::parse(&bytes).expect("the scaffold parses");
         let loaded = load(&reparsed, &definition);
@@ -2268,8 +2271,8 @@ defaultValue = noSave, 1 1 1 1 1 1 1 1
     }
 
     #[test]
-    fn the_full_policy_writes_aliases_nosave_and_page_fillers() {
-        let names = scaffold_names(WritePolicy::Full);
+    fn the_controller_image_policy_writes_aliases_nosave_and_page_fillers() {
+        let names = scaffold_names(WritePolicy::ControllerImage);
 
         assert!(
             !names.iter().any(|name| name == "invalidField"),
@@ -2305,7 +2308,7 @@ defaultValue = noSave, 1 1 1 1 1 1 1 1
     }
 
     #[test]
-    fn a_seeded_full_scaffold_leaves_an_invalid_value_to_the_default() {
+    fn a_seeded_controller_image_scaffold_leaves_an_invalid_value_to_the_default() {
         // The reference writer does not persist a value the definition offers
         // only as the hidden `"INVALID"` label: the definition's default applies
         // on the next open. A representable value is written as its label and
@@ -2315,7 +2318,7 @@ defaultValue = noSave, 1 1 1 1 1 1 1 1
 
         seed.set_image_raw("invalidField", 0, 0.0)
             .expect("the image is seeded");
-        let msq = scaffold(&definition, Some(&seed), WritePolicy::Full)
+        let msq = scaffold(&definition, Some(&seed), WritePolicy::ControllerImage)
             .expect("the seeded scaffold is written");
         let bytes = msq.save().expect("the scaffold serializes");
         let saved = String::from_utf8_lossy(&bytes).into_owned();
@@ -2335,7 +2338,7 @@ defaultValue = noSave, 1 1 1 1 1 1 1 1
 
         seed.set_image_raw("invalidField", 0, 1.0)
             .expect("the image is seeded");
-        let msq = scaffold(&definition, Some(&seed), WritePolicy::Full)
+        let msq = scaffold(&definition, Some(&seed), WritePolicy::ControllerImage)
             .expect("the seeded scaffold is written");
         let bytes = msq.save().expect("the scaffold serializes");
         let saved = String::from_utf8_lossy(&bytes).into_owned();
@@ -2355,7 +2358,7 @@ defaultValue = noSave, 1 1 1 1 1 1 1 1
 
     #[test]
     fn the_sparse_policy_writes_only_materialized_defaults() {
-        let names = scaffold_names(WritePolicy::SparseFromDefaults);
+        let names = scaffold_names(WritePolicy::SparseDefaults);
 
         for name in ["arr", "pcDefault", "pcZero", "noSave"] {
             assert!(
@@ -2412,7 +2415,7 @@ defaultValue = stoich, 14.7
         seed.set_image_raw("table", 0, 10.0).expect("seeded");
         seed.set_image_raw("table", 1, 10.0).expect("seeded");
 
-        let msq = scaffold(&definition, Some(&seed), WritePolicy::Full)
+        let msq = scaffold(&definition, Some(&seed), WritePolicy::ControllerImage)
             .expect("the seeded scaffold is written");
         let bytes = msq.save().expect("the scaffold serializes");
         let reparsed = Msq::parse(&bytes).expect("the scaffold parses");
@@ -2454,7 +2457,7 @@ defaultValue = table, 1 2 3 4 5 6
         )
         .expect("parses");
 
-        let msq = scaffold(&definition, None, WritePolicy::Full).expect("scaffolds");
+        let msq = scaffold(&definition, None, WritePolicy::ControllerImage).expect("scaffolds");
         let text = String::from_utf8(msq.save().expect("serializes")).expect("ascii");
 
         assert!(
@@ -2516,7 +2519,8 @@ second = scalar, U08, 0, \"x\", 1, 0, 7, 255, 0
         )
         .expect("parses");
 
-        let msq = scaffold(&definition, None, WritePolicy::Full).expect("defaults scaffold");
+        let msq =
+            scaffold(&definition, None, WritePolicy::ControllerImage).expect("defaults scaffold");
         let bytes = msq.save().expect("the scaffold serializes");
         let reparsed = Msq::parse(&bytes).expect("the scaffold parses");
         let loaded = load(&reparsed, &definition);
@@ -2552,7 +2556,8 @@ second = scalar, U08, 0, \"x\", 1, 0, 20, 255, 0
         )
         .expect("parses");
 
-        let msq = scaffold(&definition, None, WritePolicy::Full).expect("defaults scaffold");
+        let msq =
+            scaffold(&definition, None, WritePolicy::ControllerImage).expect("defaults scaffold");
         let bytes = msq.save().expect("the scaffold serializes");
         let loaded = load(&Msq::parse(&bytes).expect("parses"), &definition);
 
@@ -2588,7 +2593,8 @@ straddle = array, U08, 2, [4], \"\", 1, 0, 7, 255, 0
         )
         .expect("parses");
 
-        let msq = scaffold(&definition, None, WritePolicy::Full).expect("defaults scaffold");
+        let msq =
+            scaffold(&definition, None, WritePolicy::ControllerImage).expect("defaults scaffold");
         let bytes = msq.save().expect("the scaffold serializes");
         let reparsed = Msq::parse(&bytes).expect("the scaffold parses");
         let loaded = load(&reparsed, &definition);
@@ -2624,7 +2630,8 @@ inside = scalar, U08, 4, \"x\", 1, 0, 7, 255, 0
         )
         .expect("parses");
 
-        let msq = scaffold(&definition, None, WritePolicy::Full).expect("defaults scaffold");
+        let msq =
+            scaffold(&definition, None, WritePolicy::ControllerImage).expect("defaults scaffold");
         let bytes = msq.save().expect("the scaffold serializes");
         let reparsed = Msq::parse(&bytes).expect("the scaffold parses");
         let loaded = load(&reparsed, &definition);
@@ -2659,7 +2666,8 @@ defaultValue = owner, 1 2 3 4
         )
         .expect("parses");
 
-        let msq = scaffold(&definition, None, WritePolicy::Full).expect("defaults scaffold");
+        let msq =
+            scaffold(&definition, None, WritePolicy::ControllerImage).expect("defaults scaffold");
         let bytes = msq.save().expect("the scaffold serializes");
         let reparsed = Msq::parse(&bytes).expect("the scaffold parses");
         let loaded = load(&reparsed, &definition);
@@ -2717,7 +2725,7 @@ rpmhigh = scalar, U16, 0, "rpm", 1, 0, 0, 20000, 0
 
         msq.set_entry_text(
             EntryPage::Numbered(MsqPage::new(0)),
-            EntryKind::Constant,
+            MsqEntryKind::Constant,
             "x",
             "2.5",
         )
@@ -2737,7 +2745,7 @@ rpmhigh = scalar, U16, 0, "rpm", 1, 0, 0, 20000, 0
 
         msq.put_entry_text(
             EntryPage::Numbered(MsqPage::new(0)),
-            EntryKind::Constant,
+            MsqEntryKind::Constant,
             "x",
             "1.5",
         )
@@ -2803,7 +2811,7 @@ rpmhigh = scalar, U16, 0, "rpm", 1, 0, 0, 20000, 0
 
         msq.set_entry_text(
             EntryPage::Numbered(MsqPage::new(0)),
-            EntryKind::Constant,
+            MsqEntryKind::Constant,
             "reqFuel",
             "2.0",
         )
@@ -2830,7 +2838,7 @@ rpmhigh = scalar, U16, 0, "rpm", 1, 0, 0, 20000, 0
 
         msq.remove_entry(
             EntryPage::Numbered(MsqPage::new(0)),
-            EntryKind::Constant,
+            MsqEntryKind::Constant,
             "a",
         );
 
@@ -2869,7 +2877,7 @@ rpmhigh = scalar, U16, 0, "rpm", 1, 0, 0, 20000, 0
 
         msq.remove_entry(
             EntryPage::Numbered(MsqPage::new(0)),
-            EntryKind::Constant,
+            MsqEntryKind::Constant,
             "a",
         );
 
@@ -2891,7 +2899,7 @@ rpmhigh = scalar, U16, 0, "rpm", 1, 0, 0, 20000, 0
 
         msq.remove_entry(
             EntryPage::Numbered(MsqPage::new(0)),
-            EntryKind::Constant,
+            MsqEntryKind::Constant,
             "a",
         );
 

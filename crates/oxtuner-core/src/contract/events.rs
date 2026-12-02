@@ -55,7 +55,7 @@ pub enum Event {
     },
     /// The project's panel layout was stored, or there was no project to
     /// store it for.
-    ProjectLayoutSaved {
+    PanelLayoutSaved {
         /// The command this answers.
         op: OpId,
         /// Whether the layout reached the state file. A layout is a
@@ -342,7 +342,7 @@ impl Event {
             | Self::ProbeStarted { op, .. }
             | Self::ProjectOpened { op, .. }
             | Self::TuneSaved { op, .. }
-            | Self::ProjectLayoutSaved { op, .. }
+            | Self::PanelLayoutSaved { op, .. }
             | Self::TableRead { op, .. }
             | Self::TableEdited { op, .. }
             | Self::DialogRead { op, .. }

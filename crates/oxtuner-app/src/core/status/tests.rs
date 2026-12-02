@@ -58,7 +58,7 @@ fn project() -> ProjectView {
         loaded: 817,
         skipped: 0,
         warnings: Vec::new(),
-        layout: oxtuner_core::ProjectLayout::default(),
+        layout: oxtuner_core::PanelLayout::default(),
         connection: ConnectionState::default(),
     }
 }

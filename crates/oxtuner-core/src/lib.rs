@@ -148,6 +148,6 @@ pub use oxtuner_transport::Transport;
 /// project's panel layout without adding a dependency on
 /// `oxtuner-project` themselves.
 pub use oxtuner_project::{
-    ConnectionSeed, ConnectionState, CreateRequest, ProjectLayout, SIDECAR_DIR, accepts_definition,
+    ConnectionSeed, ConnectionState, CreateRequest, PanelLayout, SIDECAR_DIR, accepts_definition,
     ensure_target_free, split_destination, validate_project_name,
 };

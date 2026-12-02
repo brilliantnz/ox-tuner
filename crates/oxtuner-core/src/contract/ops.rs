@@ -3,7 +3,7 @@
 use std::{fmt, path::PathBuf};
 
 use oxtuner_ini::SettingsContext;
-use oxtuner_project::ProjectLayout;
+use oxtuner_project::PanelLayout;
 use oxtuner_protocol::LinkMode;
 
 use crate::link::PortChoice;
@@ -158,10 +158,10 @@ pub(crate) enum CommandRequest {
     ///
     /// Best effort: the layout is a convenience next to the tune, so a write
     /// failure is logged. The reply is always
-    /// [`super::Event::ProjectLayoutSaved`], whether or not a project is open.
-    SetProjectLayout {
+    /// [`super::Event::PanelLayoutSaved`], whether or not a project is open.
+    SetPanelLayout {
         /// The layout to store.
-        layout: ProjectLayout,
+        layout: PanelLayout,
     },
     /// Read one table from the open project, shaped for the grid.
     ///
@@ -519,7 +519,7 @@ pub enum ProjectCommand {
     /// Replace the project's panel layout in its state file.
     SetLayout {
         /// The layout to store.
-        layout: ProjectLayout,
+        layout: PanelLayout,
     },
     /// List the project snapshots, oldest first.
     ListSnapshots,
@@ -803,7 +803,7 @@ impl From<CoreCommand> for CommandRequest {
             }
             CoreCommand::Project(ProjectCommand::Save) => Self::SaveTune,
             CoreCommand::Project(ProjectCommand::SetLayout { layout }) => {
-                Self::SetProjectLayout { layout }
+                Self::SetPanelLayout { layout }
             }
             CoreCommand::Project(ProjectCommand::ListSnapshots) => Self::ListSnapshots,
             CoreCommand::Tune(TuneCommand::ReadTable { name }) => Self::ReadTable { name },

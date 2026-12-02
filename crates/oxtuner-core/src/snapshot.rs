@@ -130,7 +130,7 @@ pub(crate) fn write(project: &Project, label: &str) -> Result<PathBuf, SnapshotE
         source,
     })?;
 
-    let bytes = project.snapshot_msq().map_err(SnapshotError::Render)?;
+    let bytes = project.export_msq_bytes().map_err(SnapshotError::Render)?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or_default(|elapsed| elapsed.as_millis());

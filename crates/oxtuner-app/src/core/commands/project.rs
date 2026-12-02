@@ -180,14 +180,14 @@ pub(crate) fn save_tune(cx: &mut App) {
 /// per frame. The layout is a convenience next to the tune: a refused send is
 /// a debug line, not a notification. Returns whether the command was accepted,
 /// so the caller only records the layout as sent when it really was.
-pub(crate) fn save_project_layout(cx: &mut App, layout: oxtuner_core::ProjectLayout) -> bool {
+pub(crate) fn save_panel_layout(cx: &mut App, layout: oxtuner_core::PanelLayout) -> bool {
     let Some(handle) = CoreService::handle(cx) else {
         return false;
     };
-    match handle.set_project_layout(layout) {
+    match handle.set_panel_layout(layout) {
         Ok(_) => true,
         Err(error) => {
-            tracing::debug!(%error, "the core refused the project layout update");
+            tracing::debug!(%error, "the core refused the panel layout update");
 
             false
         }

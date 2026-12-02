@@ -73,7 +73,9 @@ pub use inspect::{
     DefinitionPreview, SettingGroupPreview, SettingOptionPreview, inspect_definition,
 };
 pub use load::{FileValueError, LoadedTune, format_values, load};
-pub use msq::{Entry, EntryKind, EntryPage, Msq, MsqError, PageHeader, VersionInfo, WritePolicy};
+pub use msq::{
+    EntryPage, Msq, MsqEntry, MsqEntryKind, MsqError, PageHeader, VersionInfo, WritePolicy,
+};
 pub use newline::Newline;
 pub use oxtuner_encoding::Latin1Error as EncodeError;
 pub use project::{
@@ -82,7 +84,7 @@ pub use project::{
     split_destination, validate_project_name,
 };
 pub use sidecar::{
-    ConnectionState, DefinitionRef, ProjectLayout, ProjectState, SIDECAR_DIR, STATE_FILE,
+    ConnectionState, DefinitionRef, PanelLayout, ProjectState, SIDECAR_DIR, STATE_FILE,
     STATE_SCHEMA_VERSION,
 };
 pub use xml::{Attr, Document, Element, Node, XmlError, XmlErrorKind};

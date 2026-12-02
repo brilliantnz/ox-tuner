@@ -15,7 +15,7 @@ use oxtuner_core::{
     BlockingEventStream, CoreConfig, CoreHandle, CoreThread, Event, FailureCode, OpId, ProjectView,
     SaveReport, start,
 };
-use oxtuner_project::{ConnectionSeed, CreateRequest, Msq, ProjectLayout, TUNE_FILE};
+use oxtuner_project::{ConnectionSeed, CreateRequest, Msq, PanelLayout, TUNE_FILE};
 use oxtuner_sim::{Fault, FaultRule, SimConfig, SimOp};
 
 mod support;
@@ -447,7 +447,7 @@ fn creating_a_project_scaffolds_it_and_leaves_it_open() {
             expected_signature: Some("speeduino 202501".to_owned()),
             settings: Vec::new(),
             connection: None,
-            layout: ProjectLayout::default(),
+            layout: PanelLayout::default(),
             write_stamp: None,
         })
         .expect("the command is queued");
@@ -492,7 +492,7 @@ fn creating_from_the_ecu_seeds_the_tune_and_keeps_pc_defaults() {
                 expected_signature: Some("speeduino 202501".to_owned()),
                 settings: Vec::new(),
                 connection: None,
-                layout: ProjectLayout::default(),
+                layout: PanelLayout::default(),
                 write_stamp: None,
             },
             support::simulator_with(SimConfig {
@@ -547,7 +547,7 @@ fn a_create_from_ecu_signature_mismatch_writes_nothing() {
                 expected_signature: None,
                 settings: Vec::new(),
                 connection: None,
-                layout: ProjectLayout::default(),
+                layout: PanelLayout::default(),
                 write_stamp: None,
             },
             support::simulator_with(SimConfig {
@@ -585,7 +585,7 @@ fn a_failed_create_read_leaves_no_folder() {
                 expected_signature: None,
                 settings: Vec::new(),
                 connection: None,
-                layout: ProjectLayout::default(),
+                layout: PanelLayout::default(),
                 write_stamp: None,
             },
             support::simulator_with(SimConfig {
@@ -622,7 +622,7 @@ fn stopping_the_core_answers_an_in_flight_create() {
                 expected_signature: None,
                 settings: Vec::new(),
                 connection: None,
-                layout: ProjectLayout::default(),
+                layout: PanelLayout::default(),
                 write_stamp: None,
             },
             support::silent(),
@@ -665,7 +665,7 @@ fn a_create_keeps_an_injected_stamp_and_dates_a_missing_one() {
             expected_signature: None,
             settings: Vec::new(),
             connection: None,
-            layout: ProjectLayout::default(),
+            layout: PanelLayout::default(),
             write_stamp: Some("Sun Nov 22 06:46:58 UTC 2026".to_owned()),
         })
         .expect("the command is queued");
@@ -692,7 +692,7 @@ fn a_create_keeps_an_injected_stamp_and_dates_a_missing_one() {
             expected_signature: None,
             settings: Vec::new(),
             connection: None,
-            layout: ProjectLayout::default(),
+            layout: PanelLayout::default(),
             write_stamp: None,
         })
         .expect("the command is queued");
@@ -758,7 +758,7 @@ fn a_created_project_remembers_the_wizard_connection() {
                 port: "/dev/cu.test".to_owned(),
                 baud: 57_600,
             }),
-            layout: ProjectLayout::default(),
+            layout: PanelLayout::default(),
             write_stamp: None,
         })
         .expect("the command is queued");
@@ -787,7 +787,7 @@ fn a_refused_create_reports_the_reason_and_writes_nothing() {
             expected_signature: Some("other firmware".to_owned()),
             settings: Vec::new(),
             connection: None,
-            layout: ProjectLayout::default(),
+            layout: PanelLayout::default(),
             write_stamp: None,
         })
         .expect("the command is queued");
@@ -835,7 +835,7 @@ fn a_project_without_state_has_no_remembered_connection() {
 }
 
 #[test]
-fn the_project_layout_is_stored_in_its_own_state_file() {
+fn the_panel_layout_is_stored_in_its_own_state_file() {
     let dir = project_dir("layout", TUNE);
     let core = Harness::start();
 
@@ -846,7 +846,7 @@ fn the_project_layout_is_stored_in_its_own_state_file() {
         "a fresh project starts open"
     );
 
-    let layout = oxtuner_project::ProjectLayout {
+    let layout = oxtuner_project::PanelLayout {
         primary_sidebar_width: 300.0,
         secondary_sidebar_width: 260.0,
         bottom_panel_height: 240.0,
@@ -856,11 +856,11 @@ fn the_project_layout_is_stored_in_its_own_state_file() {
         table_low_at_top: true,
     };
     core.handle
-        .set_project_layout(layout.clone())
+        .set_panel_layout(layout.clone())
         .expect("the layout command is queued");
     let ack = core.next();
     assert!(
-        matches!(ack, Event::ProjectLayoutSaved { .. }),
+        matches!(ack, Event::PanelLayoutSaved { .. }),
         "the layout command answers: {ack:?}"
     );
 
@@ -882,11 +882,11 @@ fn a_layout_command_with_no_project_open_is_ignored() {
     let core = Harness::start();
 
     core.handle
-        .set_project_layout(oxtuner_project::ProjectLayout::default())
+        .set_panel_layout(oxtuner_project::PanelLayout::default())
         .expect("the command is queued");
     let ack = core.next();
     assert!(
-        matches!(ack, Event::ProjectLayoutSaved { .. }),
+        matches!(ack, Event::PanelLayoutSaved { .. }),
         "a command with no project still answers: {ack:?}"
     );
     assert!(!dir.path().join(".oxtuner").exists());

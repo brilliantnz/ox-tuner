@@ -58,7 +58,7 @@ fn a_project_written_by_tunerstudio_opens_as_tunable_data() {
         .map_or_else(|| "(none)".to_owned(), |info| info.signature);
 
     println!("\n== {} ==", root.display());
-    println!("in project     : {}", project.is_in_project());
+    println!("in project     : {}", project.is_folder());
     println!("definition     : {}", project.definition_path().display());
     println!("signature      : {}", project.definition().signature);
     println!("tune signature : {tune_signature}");
@@ -72,7 +72,7 @@ fn a_project_written_by_tunerstudio_opens_as_tunable_data() {
     println!("active flags   : {:?}", project.definition().active_flags);
 
     assert!(
-        project.is_in_project(),
+        project.is_folder(),
         "the folder is a project, not a bare tune"
     );
     assert!(
@@ -165,7 +165,7 @@ fn a_snapshot_of_an_untouched_project_reloads_to_the_same_tune() {
     };
 
     let project = Project::open(&root).expect("a TunerStudio project opens");
-    let snapshot = project.snapshot_msq().expect("the tune snapshots");
+    let snapshot = project.export_msq_bytes().expect("the tune snapshots");
     let msq = Msq::parse(&snapshot).expect("the snapshot parses");
     let reloaded = oxtuner_project::load(&msq, project.definition());
 

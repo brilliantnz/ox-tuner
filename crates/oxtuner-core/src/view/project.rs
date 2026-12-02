@@ -180,7 +180,7 @@ impl ProjectView {
             root: project.root().to_owned(),
             tune_path: project.tune_path().to_owned(),
             definition_path: project.definition_path().to_owned(),
-            in_project: project.is_in_project(),
+            in_project: project.is_folder(),
             definition,
             read_only: report.is_read_only(),
             read_only_reason,

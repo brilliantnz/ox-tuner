@@ -221,7 +221,7 @@ pub(super) fn fold_event_into_status(event: Event, cx: &mut App) {
 
     // A rejected layout must not be remembered as stored: the next change
     // sends it again, and a refused write is not a silent success.
-    if let Event::ProjectLayoutSaved { stored: false, .. } = &event {
+    if let Event::PanelLayoutSaved { stored: false, .. } = &event {
         crate::state::session::forget_sent_layout();
     }
 
@@ -329,7 +329,7 @@ pub(super) fn fold_event_into_status(event: Event, cx: &mut App) {
         // exhaustive fallback; the wizard's progress line reads it today.
         Event::FirmwareProbed { .. }
         | Event::ProbeStarted { .. }
-        | Event::ProjectLayoutSaved { .. }
+        | Event::PanelLayoutSaved { .. }
         | Event::PortsListed { .. }
         | Event::PortsChanged { .. }
         | Event::Rejected { .. }
@@ -378,7 +378,7 @@ pub(super) fn fold_event_into_status(event: Event, cx: &mut App) {
     let finishes_open = finishes_open(&update, rejected_reason.is_some());
     // A project carries its own panel layout; standalone tunes keep the
     // installation's.
-    let project_layout = match &update {
+    let panel_layout = match &update {
         Update::Opened(view) if view.in_project => Some(view.layout.clone()),
         _ => None,
     };
@@ -437,9 +437,9 @@ pub(super) fn fold_event_into_status(event: Event, cx: &mut App) {
         if review_cleared {
             crate::write_safety::review::set_pending(cx, false);
         }
-        if let Some(layout) = project_layout {
+        if let Some(layout) = panel_layout {
             crate::state::session::AppState::update_global(cx, |state| {
-                state.layout.apply_project_layout(&layout);
+                state.layout.apply_panel_layout(&layout);
             });
         }
         if let Some((port, baud)) = confirmed_connection

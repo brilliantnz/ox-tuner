@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::App;
-use oxtuner_core::ProjectLayout;
+use oxtuner_core::PanelLayout;
 
 use super::AppState;
 use crate::core::CoreService;
@@ -29,13 +29,13 @@ thread_local! {
     /// The last layout sent to the core, keyed by project. Core conversations
     /// are strictly sequential, so a layout that did not move must not occupy
     /// the loop a drag never touched — only a change earns a command.
-    pub(crate) static SENT_LAYOUT: std::cell::RefCell<Option<(PathBuf, ProjectLayout)>> =
+    pub(crate) static SENT_LAYOUT: std::cell::RefCell<Option<(PathBuf, PanelLayout)>> =
         const { std::cell::RefCell::new(None) };
 }
 
 /// Forgets the layout recorded as sent, so the next change writes it again.
 ///
-/// The core answers [`oxtuner_core::Event::ProjectLayoutSaved`] with whether
+/// The core answers [`oxtuner_core::Event::PanelLayoutSaved`] with whether
 /// the layout reached the file. A refusal must not stay in the record, or the
 /// next identical layout would look stored and never be retried.
 pub(crate) fn forget_sent_layout() {
@@ -74,7 +74,7 @@ pub(crate) fn schedule_save(cx: &mut App) {
                 let project_snapshot = CoreService::status(cx)
                     .project
                     .as_ref()
-                    .map(|project| (project.root.clone(), global.data.layout.to_project_layout()));
+                    .map(|project| (project.root.clone(), global.data.layout.to_panel_layout()));
                 (global.path.clone(), global.data.clone(), project_snapshot)
             });
             let (path, result) = cx
@@ -104,7 +104,7 @@ pub(crate) fn schedule_save(cx: &mut App) {
                             .project
                             .as_ref()
                             .is_some_and(|project| project.root == root);
-                        still_open && crate::core::save_project_layout(cx, layout.clone())
+                        still_open && crate::core::save_panel_layout(cx, layout.clone())
                     });
 
                     // Recorded only after the send was accepted, so a refused
