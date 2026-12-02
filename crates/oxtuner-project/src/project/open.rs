@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use oxtuner_ini::{Definition, SettingsContext};
@@ -361,7 +362,7 @@ fn load_definition(
     definition_path: &Path,
     bases: &IncludeBases,
     cache_dir: Option<&Path>,
-) -> Result<(Definition, DefinitionSource), ProjectError> {
+) -> Result<(Arc<Definition>, DefinitionSource), ProjectError> {
     // One owner of the include-base invariant, for both folder and standalone
     // opens: the cache key, every fingerprint and every `#include` read need
     // the same ordered directories.
@@ -376,7 +377,7 @@ fn load_definition(
             bases = ?bases.dirs(),
             "definition loaded from the cache"
         );
-        return Ok((definition, DefinitionSource::Cache));
+        return Ok((Arc::new(definition), DefinitionSource::Cache));
     }
 
     let text = oxtuner_ini::source::decode(bytes).text;
@@ -397,7 +398,7 @@ fn load_definition(
         cache.store(&mut definition, &includes);
     }
 
-    Ok((definition, DefinitionSource::Parsed))
+    Ok((Arc::new(definition), DefinitionSource::Parsed))
 }
 
 /// The settings context a tune's `<settings>` snapshot describes.

@@ -30,6 +30,7 @@
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use oxtuner_ini::{Definition, IniError, SettingsContext};
 use oxtuner_tune::{TuneError, TuneImages};
@@ -308,7 +309,9 @@ pub struct Project {
     root: PathBuf,
     definition_path: PathBuf,
     definition_digest: String,
-    definition: Definition,
+    /// Shared so the core can hand the same parsed definition to the I/O
+    /// thread instead of cloning it for the protocol.
+    definition: Arc<Definition>,
     definition_source: DefinitionSource,
     settings: SettingsContext,
     tune_path: PathBuf,

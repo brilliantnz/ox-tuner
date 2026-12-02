@@ -13,6 +13,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use oxtuner_project::hash::{hex, sha256};
@@ -3381,4 +3382,51 @@ fn a_pc_edit_lands_where_the_project_reads_it() {
     );
     let reopened = Project::open(dir.path()).expect("the project reopens");
     assert_eq!(reopened.tune().scalar_user("rpmhigh").unwrap(), 10_000.0);
+}
+
+#[test]
+fn a_project_hands_out_the_definition_it_already_holds() {
+    const DEFINITION: &str = r#"
+[MegaTune]
+signature = "speeduino 202501"
+
+[Constants]
+nPages = 1
+pageSize = 64
+page = 1
+value = scalar, U08, 0, "", 1, 0, 0, 255, 0
+"#;
+
+    let sandbox = TempDir::new("shared-definition");
+    let request = CreateRequest {
+        parent: sandbox.path().to_path_buf(),
+        name: "Shared".to_owned(),
+        ini_path: sandbox.definition(DEFINITION),
+        expected_signature: None,
+        settings: Vec::new(),
+        connection: None,
+        layout: ProjectLayout::default(),
+        write_stamp: None,
+    };
+
+    let prepared = Project::prepare(&request).expect("the request prepares");
+    let shared = prepared.shared_definition();
+    assert!(
+        std::ptr::eq(prepared.definition(), shared.as_ref()),
+        "a prepared project hands out the parse it already holds"
+    );
+
+    let project = prepared
+        .create(None, WritePolicy::Full, None)
+        .expect("creation succeeds");
+
+    let shared = project.shared_definition();
+    assert!(
+        std::ptr::eq(project.definition(), shared.as_ref()),
+        "an open project hands out the parse it already holds"
+    );
+    assert!(
+        Arc::ptr_eq(&shared, &project.shared_definition()),
+        "each handle points at the same allocation"
+    );
 }

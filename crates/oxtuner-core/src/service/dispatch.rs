@@ -571,7 +571,7 @@ pub(super) fn handle(
                         log,
                     );
                     configure_history(history, &parsed);
-                    *session = Session::Definition(Box::new(parsed));
+                    *session = Session::Definition(Arc::new(parsed));
                     last_menu.clone_from(&summary.menu);
                     report.loads += 1;
                     send(events, Event::DefinitionLoaded { op, view: summary });

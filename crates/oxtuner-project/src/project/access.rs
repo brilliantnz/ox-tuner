@@ -17,7 +17,15 @@ impl Project {
 
     /// The definition that was loaded.
     pub fn definition(&self) -> &Definition {
-        &self.definition
+        self.definition.as_ref()
+    }
+
+    /// A shared handle to the parsed definition.
+    ///
+    /// The I/O plan builds its protocol from this, so a connection reuses the
+    /// same parse the project already holds instead of cloning it.
+    pub fn shared_definition(&self) -> Arc<Definition> {
+        Arc::clone(&self.definition)
     }
 
     /// Whether this open parsed the definition or loaded the cache.
