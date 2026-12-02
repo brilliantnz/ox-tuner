@@ -1,5 +1,5 @@
 use gpui_kit::TestAppContext;
-use oxtuner_core::{AxisView, CellState, TableView};
+use oxtuner_core::{AxisView, CellMark, TableView};
 
 use super::*;
 
@@ -13,7 +13,7 @@ fn summary() -> TableView {
         digits: 0,
         units: "%".to_owned(),
         cells: vec![10.0, 20.0, 30.0, 40.0],
-        states: vec![CellState::Unknown; 4],
+        states: vec![CellMark::Unknown; 4],
         changed: vec![false; 4],
         x_axis: AxisView {
             name: "rpmBins".to_owned(),

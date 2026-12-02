@@ -75,7 +75,7 @@ fn table() -> TableView {
         digits: 0,
         units: "%".to_owned(),
         cells: vec![50.0; 256],
-        states: vec![oxtuner_core::CellState::Unknown; 256],
+        states: vec![oxtuner_core::CellMark::Unknown; 256],
         changed: vec![false; 256],
         x_axis: axis("rpmBins"),
         y_axis: axis("loadBins"),

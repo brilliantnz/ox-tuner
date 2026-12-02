@@ -20,7 +20,7 @@
 //!     │          ▼
 //!     └──▶ TuneImages           baseline · working · ecu.ram · ecu.flash
 //!                │
-//!                ├── CellState  per cell / page / tune, ADR-0010 truth table
+//!                ├── CellMark  per cell / page / tune, ADR-0010 truth table
 //!                └── StateTable one pass, O(1) cell lookup for the grid
 //! ```
 //!
@@ -41,7 +41,7 @@
 //!
 //! ```
 //! use oxtuner_ini::{SettingsContext, parse_str};
-//! use oxtuner_tune::{CellState, Tune, TuneImages};
+//! use oxtuner_tune::{CellMark, Tune, TuneImages};
 //!
 //! let definition = parse_str(
 //!     "\
@@ -59,11 +59,11 @@
 //! .expect("the definition parses");
 //!
 //! let mut images = TuneImages::from_working(Tune::from_definition(&definition));
-//! assert_eq!(images.cell_state("reqFuel", 0, 0).unwrap(), CellState::Unknown);
+//! assert_eq!(images.cell_state("reqFuel", 0, 0).unwrap(), CellMark::Unknown);
 //!
-//! let ram = images.working().snapshot();
+//! let ram = images.working().fork_values();
 //! images.set_ecu_ram(ram).expect("same layout");
-//! assert_eq!(images.cell_state("reqFuel", 0, 0).unwrap(), CellState::InRam);
+//! assert_eq!(images.cell_state("reqFuel", 0, 0).unwrap(), CellMark::InRam);
 //!
 //! images.working_mut().set_user("reqFuel", 12.3).expect("known variable");
 //! assert_eq!(images.working().scalar_raw("reqFuel").unwrap(), 123.0);
@@ -81,7 +81,7 @@ mod wire;
 
 pub use diff::TuneDiff;
 pub use images::{
-    CellState, CellValue, Conflict, PageState, StateTable, TuneImages, TuneStatus, conflict_names,
+    CellMark, CellValue, Conflict, PageState, StateTable, TuneHealth, TuneImages, conflict_names,
 };
 pub use layout::{
     EntryShape, IssueSeverity, LayoutIssue, LayoutIssueKind, Owner, PageLayout, PageRebuild,

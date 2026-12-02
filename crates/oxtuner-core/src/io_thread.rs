@@ -79,8 +79,10 @@ pub(crate) struct IoPlan {
 pub(crate) enum ProtocolSource {
     /// A full session, from the loaded definition and the family it selected.
     Definition {
-        /// The definition the protocol encodes with; owned by the thread.
-        definition: Box<Definition>,
+        /// The definition the protocol encodes with.
+        ///
+        /// Shared with the session so building a plan never clones the parse.
+        definition: Arc<Definition>,
         /// The behavior selected for it.
         behavior: BehaviorKind,
     },
@@ -98,7 +100,7 @@ pub(crate) enum ProtocolSource {
 impl IoPlan {
     /// A plan for a full session.
     pub(crate) fn definition(
-        definition: Box<Definition>,
+        definition: Arc<Definition>,
         behavior: BehaviorKind,
         link_mode: Option<LinkMode>,
         link: PortChoice,
@@ -1017,7 +1019,7 @@ reqFuel = scalar, U08, 0, \"ms\", 0.1, 0, 0, 25.5, 1
         let definition = definition();
         let behavior = BehaviorKind::select(&definition).expect("a family");
         let plan = IoPlan::definition(
-            Box::new(definition),
+            Arc::new(definition),
             behavior,
             None,
             PortChoice::custom(TestSim(SimConfig::default())),
@@ -1036,6 +1038,30 @@ reqFuel = scalar, U08, 0, \"ms\", 0.1, 0, 0, 25.5, 1
             reply.outcome
         );
         thread.shutdown();
+    }
+
+    #[test]
+    fn a_definition_plan_keeps_the_handle_it_was_given() {
+        let definition = Arc::new(definition());
+        let behavior = BehaviorKind::select(definition.as_ref()).expect("a family");
+        let plan = IoPlan::definition(
+            Arc::clone(&definition),
+            behavior,
+            None,
+            PortChoice::custom(TestSim(SimConfig::default())),
+        );
+
+        let ProtocolSource::Definition {
+            definition: planned,
+            ..
+        } = &plan.source
+        else {
+            panic!("a definition plan");
+        };
+        assert!(
+            Arc::ptr_eq(&definition, planned),
+            "the plan shares the caller's definition instead of copying it"
+        );
     }
 
     #[test]

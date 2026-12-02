@@ -34,7 +34,7 @@ pub const STATE_SCHEMA_VERSION: u32 = 1;
 /// file that predates a section still reads.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct ProjectState {
+pub struct ProjectFile {
     /// On-disk schema version; refused when it does not match the build.
     pub schema_version: u32,
     /// Which definition the tune is interpreted through.
@@ -45,7 +45,7 @@ pub struct ProjectState {
     pub layout: PanelLayout,
 }
 
-impl Default for ProjectState {
+impl Default for ProjectFile {
     fn default() -> Self {
         Self {
             schema_version: STATE_SCHEMA_VERSION,
@@ -129,7 +129,7 @@ impl Default for PanelLayout {
     }
 }
 
-impl ProjectState {
+impl ProjectFile {
     /// Records which definition the tune is interpreted through.
     pub fn set_definition(
         &mut self,
@@ -233,8 +233,8 @@ mod tests {
         path
     }
 
-    fn populated() -> ProjectState {
-        let mut state = ProjectState::default();
+    fn populated() -> ProjectFile {
+        let mut state = ProjectFile::default();
         state.set_definition(
             "projectCfg/mainController.ini",
             "abc123",
@@ -252,7 +252,7 @@ mod tests {
         let state = populated();
 
         state.write(&root).unwrap();
-        let read = ProjectState::read(&root).unwrap().expect("written");
+        let read = ProjectFile::read(&root).unwrap().expect("written");
 
         assert_eq!(read, state);
         assert!(!read.definition_matches(b"anything"));
@@ -300,7 +300,7 @@ mod tests {
     fn the_definition_reference_verifies_the_bytes() {
         let root = temp_project("matches");
         let bytes = b"[MegaTune]\nsignature = \"speeduino 202501\"\n";
-        let mut state = ProjectState::default();
+        let mut state = ProjectFile::default();
         state.set_definition(
             "projectCfg/mainController.ini",
             crate::hash::hex(&crate::hash::sha256(bytes)),
@@ -316,7 +316,7 @@ mod tests {
     #[test]
     fn a_missing_sidecar_is_not_an_error() {
         let root = temp_project("missing");
-        assert_eq!(ProjectState::read(&root).unwrap(), None);
+        assert_eq!(ProjectFile::read(&root).unwrap(), None);
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -326,7 +326,7 @@ mod tests {
         fs::create_dir_all(root.join(SIDECAR_DIR)).unwrap();
         fs::write(root.join(SIDECAR_DIR).join(STATE_FILE), "{ not json").unwrap();
 
-        let error = ProjectState::read(&root).unwrap_err();
+        let error = ProjectFile::read(&root).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
 
         fs::remove_dir_all(&root).unwrap();
@@ -341,7 +341,7 @@ mod tests {
         // the version gate is what refuses it.
         state.write(&root).unwrap();
 
-        let error = ProjectState::read(&root).unwrap_err();
+        let error = ProjectFile::read(&root).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Unsupported);
 
         fs::remove_dir_all(&root).unwrap();
@@ -357,7 +357,7 @@ mod tests {
         )
         .unwrap();
 
-        let read = ProjectState::read(&root).unwrap().expect("readable");
+        let read = ProjectFile::read(&root).unwrap().expect("readable");
         assert_eq!(read.schema_version, STATE_SCHEMA_VERSION);
         assert_eq!(read.connection.last_port.as_deref(), Some("/dev/ttyACM0"));
 
@@ -374,8 +374,8 @@ mod tests {
         )
         .unwrap();
 
-        let read = ProjectState::read(&root).unwrap().expect("readable");
-        assert_eq!(read, ProjectState::default());
+        let read = ProjectFile::read(&root).unwrap().expect("readable");
+        assert_eq!(read, ProjectFile::default());
 
         fs::remove_dir_all(&root).unwrap();
     }

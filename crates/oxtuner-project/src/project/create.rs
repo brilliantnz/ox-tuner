@@ -13,6 +13,7 @@
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use oxtuner_ini::SettingsContext;
 use uuid::Uuid;
@@ -233,7 +234,7 @@ impl Project {
             name,
             root,
             ini_bytes,
-            definition,
+            definition: Arc::new(definition),
             includes,
         })
     }
@@ -337,14 +338,22 @@ pub struct PreparedProject {
     name: String,
     root: PathBuf,
     ini_bytes: Vec<u8>,
-    definition: oxtuner_ini::Definition,
+    definition: Arc<oxtuner_ini::Definition>,
     includes: Vec<IncludeFile>,
 }
 
 impl PreparedProject {
     /// The parsed definition the project will carry.
     pub fn definition(&self) -> &oxtuner_ini::Definition {
-        &self.definition
+        self.definition.as_ref()
+    }
+
+    /// A shared handle to the parsed definition.
+    ///
+    /// The create read builds its I/O plan from this, so the protocol reuses the
+    /// parse preparation already did instead of cloning it.
+    pub fn shared_definition(&self) -> Arc<oxtuner_ini::Definition> {
+        Arc::clone(&self.definition)
     }
 
     /// The folder the project will occupy.

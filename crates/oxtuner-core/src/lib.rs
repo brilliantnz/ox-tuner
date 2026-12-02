@@ -133,7 +133,7 @@ pub use oxtuner_ini::{Definition, SettingsContext};
 
 /// Re-exported for the table grid's per-cell write-state decoration and the
 /// write dialogs' pending counts.
-pub use oxtuner_tune::{CellState, TuneStatus};
+pub use oxtuner_tune::{CellMark, TuneHealth};
 
 /// Re-exported so a caller can pick the connection's framing without taking a
 /// dependency on `oxtuner-protocol`. `ProbeSpec` stays for the protocol-level

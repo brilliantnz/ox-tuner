@@ -86,8 +86,8 @@ pub(super) fn begin(
         }
     };
 
-    let definition = prepared.definition();
-    let Some(behavior) = BehaviorKind::select(definition) else {
+    let definition = prepared.shared_definition();
+    let Some(behavior) = BehaviorKind::select(&definition) else {
         reject(
             op,
             &format!(
@@ -99,8 +99,8 @@ pub(super) fn begin(
         );
         return None;
     };
-    let framing = default_framing(definition);
-    let plan = IoPlan::definition(Box::new(definition.clone()), behavior, None, link.clone());
+    let framing = default_framing(&definition);
+    let plan = IoPlan::definition(Arc::clone(&definition), behavior, None, link.clone());
     let (thread, replies) = match IoThread::start(&plan) {
         Ok(pair) => pair,
         Err(error) => {
@@ -113,7 +113,7 @@ pub(super) fn begin(
         thread,
         replies,
         link,
-        definition,
+        &definition,
         behavior,
         framing,
         Some(Box::new(prepared.new_image())),

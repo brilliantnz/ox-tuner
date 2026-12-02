@@ -176,7 +176,7 @@ pub(super) fn reconcile_groups(project: &mut Project, names: &[String], what: &s
             continue;
         }
 
-        if let Err(error) = project.tune_mut().reconcile_shared_bytes(name) {
+        if let Err(error) = project.tune_mut().rebind_shared_bytes(name) {
             tracing::warn!(%what, %name, %error, "shared bytes could not be reconciled");
             continue;
         }
@@ -241,7 +241,7 @@ pub(super) fn adopt_ecu_image(
             "read the ECU pages before taking its tune",
         );
     };
-    if let Err(error) = project.images_mut().import(ram) {
+    if let Err(error) = project.images_mut().apply_import(&ram) {
         return refuse(
             events,
             report,
@@ -321,7 +321,7 @@ pub(super) fn resolve_conflicts(
             // Adopting changes the working image; a save that fails must not
             // leave it adopted and the project file behind.
             let backup = project.images().clone();
-            if let Err(error) = project.images_mut().import(ram) {
+            if let Err(error) = project.images_mut().apply_import(&ram) {
                 return refuse(
                     events,
                     report,
@@ -671,7 +671,7 @@ pub(super) fn import_tune(
             "the imported tune states values outside their declared range; they are written as stated unless the storage type cannot hold them"
         );
     }
-    let before = project.images().working().snapshot();
+    let before = project.images().working().fork_values();
     let snapshot = match snapshot::write(project, operation) {
         Ok(path) => path,
         Err(error) => {
@@ -680,7 +680,7 @@ pub(super) fn import_tune(
     };
     if let Err(error) = project
         .images_mut()
-        .import_applied(&loaded.tune, &loaded.applied)
+        .apply_import_applied(&loaded.tune, &loaded.applied)
     {
         return refuse(
             events,

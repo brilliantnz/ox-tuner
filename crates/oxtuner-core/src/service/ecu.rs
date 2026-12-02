@@ -199,7 +199,7 @@ pub(super) fn connect(
         return Outcome::Continue;
     }
 
-    let Some(definition) = session.definition() else {
+    let Some(definition) = session.shared_definition() else {
         send(
             events,
             Event::Failed {
@@ -212,7 +212,7 @@ pub(super) fn connect(
         );
         return Outcome::Continue;
     };
-    let Some(behavior) = BehaviorKind::select(definition) else {
+    let Some(behavior) = BehaviorKind::select(&definition) else {
         send(
             events,
             Event::Failed {
@@ -232,18 +232,13 @@ pub(super) fn connect(
     // A definition on its own has no project images; the connection keeps its
     // own ECU RAM image so a read is still meaningful.
     let standalone = match session {
-        Session::Definition(_) => Some(Box::new(Tune::from_definition(definition))),
+        Session::Definition(_) => Some(Box::new(Tune::from_definition(&definition))),
         Session::Project(_) | Session::Empty => None,
     };
 
     let link = port.clone();
-    let effective_framing = framing.unwrap_or_else(|| default_framing(definition));
-    let plan = IoPlan::definition(
-        Box::new(definition.clone()),
-        behavior,
-        framing,
-        link.clone(),
-    );
+    let effective_framing = framing.unwrap_or_else(|| default_framing(&definition));
+    let plan = IoPlan::definition(Arc::clone(&definition), behavior, framing, link.clone());
 
     match IoThread::start(&plan) {
         Ok((thread, replies)) => {
@@ -251,7 +246,7 @@ pub(super) fn connect(
                 thread,
                 replies,
                 &link,
-                definition,
+                &definition,
                 behavior,
                 effective_framing,
                 standalone,
@@ -995,7 +990,7 @@ pub(super) fn commit_pages(
     match session {
         Session::Project(project) => {
             let layout = Arc::clone(project.layout());
-            let mut ram = project.tune().snapshot();
+            let mut ram = project.tune().fork_values();
             for read in pages {
                 let page = IniPage::new(read.page)
                     .ok_or_else(|| format!("page {} is not a valid page number", read.page))?;

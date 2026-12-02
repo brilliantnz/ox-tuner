@@ -27,7 +27,7 @@ use oxtuner_datalog::{LogColumn, LogStatus, Logger};
 use oxtuner_ini::{CommandTemplate as IniCommandTemplate, Definition};
 use oxtuner_project::{DefinitionSource, Project};
 use oxtuner_protocol::{BehaviorKind, LinkMode};
-use oxtuner_tune::{IniPage, Tune, TuneDiff, TuneStatus, ValueConflict, decode_page, patch_page};
+use oxtuner_tune::{IniPage, Tune, TuneDiff, TuneHealth, ValueConflict, decode_page, patch_page};
 
 use crate::contract::{
     AxisEdit, BurnReport, CellEdit, CommandRequest, ConflictResolution, ConnectionView,
@@ -647,10 +647,10 @@ enum Session {
     Empty,
     /// A definition opened on its own (no tune file).
     ///
-    /// Owned for the protocol layer: a connection encodes its commands from
+    /// Shared for the protocol layer: a connection encodes its commands from
     /// this definition, and a definition-only session keeps the ECU RAM image
     /// here.
-    Definition(Box<Definition>),
+    Definition(Arc<Definition>),
     /// A `TunerStudio` project: definition, tune images and the file they came
     /// from.
     ///
@@ -667,6 +667,18 @@ impl Session {
             Self::Empty => None,
             Self::Definition(definition) => Some(definition),
             Self::Project(project) => Some(project.definition()),
+        }
+    }
+
+    /// A shared handle to the session's definition.
+    ///
+    /// A connection builds its I/O plan from this, so the protocol reuses the
+    /// parse the session holds instead of cloning it.
+    fn shared_definition(&self) -> Option<Arc<Definition>> {
+        match self {
+            Self::Empty => None,
+            Self::Definition(definition) => Some(Arc::clone(definition)),
+            Self::Project(project) => Some(project.shared_definition()),
         }
     }
 
@@ -687,7 +699,7 @@ impl Session {
     }
 
     /// The derived write state, when a project is open.
-    fn tune_status(&self) -> Option<TuneStatus> {
+    fn tune_status(&self) -> Option<TuneHealth> {
         self.project().map(|project| project.images().status())
     }
 

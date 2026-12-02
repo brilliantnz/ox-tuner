@@ -12,7 +12,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use oxtuner_core::{AxisView, CellState, TableView};
+use oxtuner_core::{AxisView, CellMark, TableView};
 use oxtuner_ui::table::{CellPos, TableModel};
 
 /// A 32x32 table snapshot, the largest grid the editor draws.
@@ -38,7 +38,7 @@ fn table() -> TableView {
         digits: 0,
         units: "%".to_owned(),
         cells: vec![50.0; 1024],
-        states: vec![CellState::Unknown; 1024],
+        states: vec![CellMark::Unknown; 1024],
         changed: vec![false; 1024],
         x_axis: axis("rpmBins"),
         y_axis: axis("loadBins"),

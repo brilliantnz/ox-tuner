@@ -13,11 +13,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use oxtuner_project::hash::{hex, sha256};
 use oxtuner_project::{
-    ConnectionSeed, CreateRequest, IssueKind, PanelLayout, Project, ProjectError, ProjectState,
+    ConnectionSeed, CreateRequest, IssueKind, PanelLayout, Project, ProjectError, ProjectFile,
     TUNE_FILE, WritePolicy, inspect_definition,
 };
 use uuid::Uuid;
@@ -361,7 +362,7 @@ fn a_save_records_project_state_inside_the_sidecar() {
     assert_eq!(state.definition.sha256, hex(&sha256(&definition_bytes)));
     assert_eq!(state.definition.signature, "speeduino 202501");
 
-    let reread = ProjectState::read(dir.path())
+    let reread = ProjectFile::read(dir.path())
         .expect("the state is readable")
         .expect("the state was written");
     assert_eq!(&reread, state);
@@ -378,7 +379,7 @@ fn a_corrupt_sidecar_does_not_block_opening_and_heals_on_save() {
 
     project.save().expect("the save heals the file");
 
-    let healed = ProjectState::read(dir.path())
+    let healed = ProjectFile::read(dir.path())
         .expect("the state is readable")
         .expect("the state was rewritten");
     assert_eq!(&healed, project.state());
@@ -3385,4 +3386,51 @@ fn a_pc_edit_lands_where_the_project_reads_it() {
     );
     let reopened = Project::open(dir.path()).expect("the project reopens");
     assert_eq!(reopened.tune().scalar_user("rpmhigh").unwrap(), 10_000.0);
+}
+
+#[test]
+fn a_project_hands_out_the_definition_it_already_holds() {
+    const DEFINITION: &str = r#"
+[MegaTune]
+signature = "speeduino 202501"
+
+[Constants]
+nPages = 1
+pageSize = 64
+page = 1
+value = scalar, U08, 0, "", 1, 0, 0, 255, 0
+"#;
+
+    let sandbox = TempDir::new("shared-definition");
+    let request = CreateRequest {
+        parent: sandbox.path().to_path_buf(),
+        name: "Shared".to_owned(),
+        ini_path: sandbox.definition(DEFINITION),
+        expected_signature: None,
+        settings: Vec::new(),
+        connection: None,
+        layout: PanelLayout::default(),
+        write_stamp: None,
+    };
+
+    let prepared = Project::prepare(&request).expect("the request prepares");
+    let shared = prepared.shared_definition();
+    assert!(
+        std::ptr::eq(prepared.definition(), shared.as_ref()),
+        "a prepared project hands out the parse it already holds"
+    );
+
+    let project = prepared
+        .create(None, WritePolicy::ControllerImage, None)
+        .expect("creation succeeds");
+
+    let shared = project.shared_definition();
+    assert!(
+        std::ptr::eq(project.definition(), shared.as_ref()),
+        "an open project hands out the parse it already holds"
+    );
+    assert!(
+        Arc::ptr_eq(&shared, &project.shared_definition()),
+        "each handle points at the same allocation"
+    );
 }

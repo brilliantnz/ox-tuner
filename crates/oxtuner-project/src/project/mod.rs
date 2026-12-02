@@ -30,6 +30,7 @@
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use oxtuner_ini::{Definition, IniError, SettingsContext};
 use oxtuner_tune::{TuneError, TuneImages};
@@ -38,7 +39,7 @@ use crate::check::LoadReport;
 use crate::definition_cache::DefinitionSource;
 use crate::load::FileValueError;
 use crate::msq::{Msq, MsqError};
-use crate::sidecar::ProjectState;
+use crate::sidecar::ProjectFile;
 
 /// The tune file inside a project.
 pub const TUNE_FILE: &str = "CurrentTune.msq";
@@ -308,14 +309,16 @@ pub struct Project {
     root: PathBuf,
     definition_path: PathBuf,
     definition_digest: String,
-    definition: Definition,
+    /// Shared so the core can hand the same parsed definition to the I/O
+    /// thread instead of cloning it for the protocol.
+    definition: Arc<Definition>,
     definition_source: DefinitionSource,
     settings: SettingsContext,
     tune_path: PathBuf,
     msq: Msq,
     images: TuneImages,
     report: LoadReport,
-    state: ProjectState,
+    state: ProjectFile,
     /// Whether the state file may be written back.
     ///
     /// A sidecar from a newer build reads as the default but is never

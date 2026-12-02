@@ -303,7 +303,7 @@ impl Harness {
         }
     }
 
-    fn status(&self) -> oxtuner_core::TuneStatus {
+    fn status(&self) -> oxtuner_core::TuneHealth {
         let op = self.handle.refresh_tune_status().expect("queued");
         match self.wait(|event| event.op() == Some(op)) {
             Event::TuneStatusRead { status, .. } => status,
@@ -506,7 +506,7 @@ fn a_write_round_trips_and_reads_back_verified() {
     assert_eq!(table.cells[0], 77.0);
     assert_eq!(
         table.states[0],
-        oxtuner_core::CellState::InRam,
+        oxtuner_core::CellMark::InRam,
         "the verified write moved the cell into RAM state"
     );
 
@@ -907,7 +907,7 @@ fn a_partial_write_fails_verification_and_halts_the_path() {
     let table = core.table();
     assert_eq!(
         table.states[0],
-        oxtuner_core::CellState::WriteFailed,
+        oxtuner_core::CellMark::WriteFailed,
         "the changed cell is marked failed"
     );
 

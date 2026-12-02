@@ -5,7 +5,7 @@ use oxtuner_tune::{Owner, TuneDiff};
 use crate::Msq;
 use crate::atomic;
 use crate::msq::{EntryPage, MsqEntryKind};
-use crate::sidecar::{PanelLayout, ProjectState};
+use crate::sidecar::{PanelLayout, ProjectFile};
 
 use super::{Project, ProjectError, SaveOutcome};
 
@@ -310,7 +310,7 @@ impl Project {
     }
 
     /// The project's persisted state: definition reference, connection and UI.
-    pub fn state(&self) -> &ProjectState {
+    pub fn state(&self) -> &ProjectFile {
         &self.state
     }
 

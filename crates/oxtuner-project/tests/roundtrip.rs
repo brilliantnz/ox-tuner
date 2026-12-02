@@ -143,9 +143,9 @@ fn tune_from_pages(definition: &Definition, page1: &[u8], page2: &[u8]) -> Tune 
 
     for (number, bytes) in [(1u8, page1), (2u8, page2)] {
         let page = IniPage::new(number).expect("the fixture declares the page");
-        let mut decoded = tune.snapshot();
+        let mut decoded = tune.fork_values();
         decode_page(&layout, page, bytes, &mut decoded).expect("the page decodes");
-        tune.adopt_values(&decoded)
+        tune.replace_values(&decoded)
             .expect("the decoded values are adopted");
     }
 

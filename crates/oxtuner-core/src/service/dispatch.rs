@@ -571,7 +571,7 @@ pub(super) fn handle(
                         log,
                     );
                     configure_history(history, &parsed);
-                    *session = Session::Definition(Box::new(parsed));
+                    *session = Session::Definition(Arc::new(parsed));
                     last_menu.clone_from(&summary.menu);
                     report.loads += 1;
                     send(events, Event::DefinitionLoaded { op, view: summary });
@@ -1343,7 +1343,7 @@ pub(super) fn reject_project(
 /// edited value is the one that survives, and anything still left over is
 /// caught by the write gate before it reaches the ECU.
 fn reconcile_edit(project: &mut Project, op: OpId, what: &str, name: &str) {
-    if let Err(error) = project.tune_mut().reconcile_shared_bytes(name) {
+    if let Err(error) = project.tune_mut().rebind_shared_bytes(name) {
         tracing::warn!(
             %op,
             %what,
