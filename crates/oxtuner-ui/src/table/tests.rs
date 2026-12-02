@@ -23,7 +23,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Point, Render, Styled as _, Subscription, TestAppContext,
     Window, WindowBounds, WindowOptions, div, px, rgb, size,
 };
-use oxtuner_core::{AxisKind, AxisView, CellState, TableView};
+use oxtuner_core::{AxisKind, AxisView, CellMark, TableView};
 
 use super::RealtimePoint;
 use super::geometry::{AXIS_LABEL_GAP, AXIS_LABEL_HEIGHT, CELL_GAP, CELL_HEIGHT, CELL_WIDTH};
@@ -52,7 +52,7 @@ fn table(rows: usize, columns: usize) -> TableView {
         digits: 0,
         units: "%".to_owned(),
         cells,
-        states: vec![CellState::Unknown; rows * columns],
+        states: vec![CellMark::Unknown; rows * columns],
         changed: vec![false; rows * columns],
         x_axis: AxisView {
             name: "rpmBins".to_owned(),

@@ -140,7 +140,7 @@ table = array, U08, 1, [2x2], "", 1, 0, 0, 255, 0
     #[test]
     fn no_edits_means_an_empty_diff() {
         let tune = tune();
-        let diff = TuneDiff::between(&tune, &tune.snapshot()).unwrap();
+        let diff = TuneDiff::between(&tune, &tune.fork_values()).unwrap();
         assert!(diff.is_empty());
         assert_eq!(diff.to_string(), "no changes");
     }
@@ -148,7 +148,7 @@ table = array, U08, 1, [2x2], "", 1, 0, 0, 255, 0
     #[test]
     fn cells_and_pages_are_counted() {
         let baseline = tune();
-        let mut working = baseline.snapshot();
+        let mut working = baseline.fork_values();
 
         working.set_user("a", 2.0).unwrap();
         working.set_cell_user("table", 0, 1, 5.0).unwrap();

@@ -231,7 +231,7 @@ impl Tune {
     /// Returns [`TuneError::LayoutMismatch`] when the value vectors do not
     /// match in length or kind, and [`TuneError::UnknownVariable`] when a
     /// variable is missing.
-    pub fn adopt_values(&mut self, other: &Self) -> Result<(), TuneError> {
+    pub fn replace_values(&mut self, other: &Self) -> Result<(), TuneError> {
         if self.layout.variables().len() != other.layout.variables().len() {
             return Err(TuneError::LayoutMismatch);
         }
@@ -263,7 +263,7 @@ impl Tune {
     /// Returns [`TuneError::LayoutMismatch`] when the tunes were built from
     /// different layouts, and [`TuneError::UnknownVariable`] when a name is not
     /// in the layout.
-    pub fn adopt_named(&mut self, other: &Self, names: &[&str]) -> Result<(), TuneError> {
+    pub fn replace_named_values(&mut self, other: &Self, names: &[&str]) -> Result<(), TuneError> {
         if !self.same_layout(other) {
             return Err(TuneError::LayoutMismatch);
         }
@@ -315,7 +315,7 @@ impl Tune {
     ///
     /// Returns [`TuneError`] when the page cannot be encoded, patched or
     /// decoded, or when a value's shape does not fit the layout.
-    pub fn reconcile_shared_bytes(&mut self, name: &str) -> Result<(), TuneError> {
+    pub fn rebind_shared_bytes(&mut self, name: &str) -> Result<(), TuneError> {
         let layout = Arc::clone(&self.layout);
         if layout.variable(name).is_none() {
             return Ok(());
@@ -327,11 +327,11 @@ impl Tune {
         let base = crate::wire::encode_page(&layout, page, self)?;
         let patched = crate::wire::patch_page(&layout, page, &base, self, &[name])?;
 
-        let mut decoded = self.snapshot();
+        let mut decoded = self.fork_values();
         crate::wire::decode_page(&layout, page, &patched, &mut decoded)?;
 
         let moved = layout.names_sharing_bytes(name);
-        self.adopt_named(&decoded, &moved)
+        self.replace_named_values(&decoded, &moved)
     }
 
     /// Copies a stored raw value to every view of the same bytes.
@@ -398,7 +398,7 @@ impl Tune {
     /// Returns [`TuneError`] when a page cannot be encoded or decoded, when a
     /// value's shape does not fit the layout, or when a view cannot be derived
     /// from the variable that owns its bytes.
-    pub fn settle_shared_bytes(&mut self) -> Result<(), TuneError> {
+    pub fn mirror_shared_bytes(&mut self) -> Result<(), TuneError> {
         let layout = Arc::clone(&self.layout);
 
         for page in layout.pages() {
@@ -419,10 +419,10 @@ impl Tune {
             }
 
             let bytes = crate::wire::encode_page(&layout, page.page, self)?;
-            let mut decoded = self.snapshot();
+            let mut decoded = self.fork_values();
             crate::wire::decode_page(&layout, page.page, &bytes, &mut decoded)?;
 
-            self.adopt_named(&decoded, &names)?;
+            self.replace_named_values(&decoded, &names)?;
         }
 
         Ok(())
@@ -433,12 +433,22 @@ impl Tune {
     /// This is what becomes the baseline image: "as persisted" is about values,
     /// not about when a cell was last typed into.
     #[must_use]
-    pub fn snapshot(&self) -> Self {
+    pub fn fork_values(&self) -> Self {
         Self {
             layout: Arc::clone(&self.layout),
             values: self.values.clone(),
             edits: BTreeMap::new(),
         }
+    }
+
+    /// Consumes this tune and drops its edit timestamps, without a second copy.
+    ///
+    /// A caller that already owns the tune (a read-back image) hands it over
+    /// here instead of calling [`Self::fork_values`].
+    #[must_use]
+    pub fn into_fork_values(mut self) -> Self {
+        self.edits.clear();
+        self
     }
 
     /// Every value vector, in layout order.
@@ -878,14 +888,14 @@ data0 = bits, U08, 4, [0:7]
         let mut tune = shared();
         // 0b1010_0101 carries 1 in bits 0..1 and other bits besides.
         tune.set_image_raw("word", 0, 165.0).unwrap();
-        tune.reconcile_shared_bytes("word").unwrap();
+        tune.rebind_shared_bytes("word").unwrap();
         assert_eq!(tune.raw_at("fan", 0).unwrap(), 1.0);
         assert_eq!(tune.raw_at("word", 0).unwrap(), 165.0);
 
         // Moving the field moves its own bits and nothing else: the value
         // named to the re-derivation is the one that survives.
         tune.set_image_raw("fan", 0, 2.0).unwrap();
-        tune.reconcile_shared_bytes("fan").unwrap();
+        tune.rebind_shared_bytes("fan").unwrap();
         assert_eq!(tune.raw_at("fan", 0).unwrap(), 2.0);
         assert_eq!(tune.raw_at("word", 0).unwrap(), 166.0, "0b1010_0110");
     }
@@ -895,7 +905,7 @@ data0 = bits, U08, 4, [0:7]
         let mut tune = shared();
 
         tune.set_image_raw("word", 0, 3.0).unwrap();
-        tune.reconcile_shared_bytes("word").unwrap();
+        tune.rebind_shared_bytes("word").unwrap();
         assert_eq!(
             tune.raw_at("fan", 0).unwrap(),
             3.0,
@@ -903,7 +913,7 @@ data0 = bits, U08, 4, [0:7]
         );
 
         tune.set_image_raw("word", 0, 0.0).unwrap();
-        tune.reconcile_shared_bytes("word").unwrap();
+        tune.rebind_shared_bytes("word").unwrap();
         assert_eq!(tune.raw_at("fan", 0).unwrap(), 0.0);
     }
 
@@ -915,7 +925,7 @@ data0 = bits, U08, 4, [0:7]
         }
 
         tune.set_image_raw("data0", 0, 9.0).unwrap();
-        tune.reconcile_shared_bytes("data0").unwrap();
+        tune.rebind_shared_bytes("data0").unwrap();
 
         assert_eq!(
             tune.raw_at("data", 0).unwrap(),
@@ -964,7 +974,7 @@ second = scalar, U08, 0, "x", 1, 0, 7, 255, 0
         tune.set_image_raw("second", 0, 3.0).unwrap();
         assert_eq!(layout.value_conflicts(IniPage::FIRST, &tune).len(), 1);
 
-        tune.settle_shared_bytes().unwrap();
+        tune.mirror_shared_bytes().unwrap();
 
         assert!(
             layout.value_conflicts(IniPage::FIRST, &tune).is_empty(),
@@ -1142,7 +1152,7 @@ straddle = array, U08, 2, [4], "", 1, 0, 7, 255, 0
             tune.set_image_raw("straddle", cell, straddle).unwrap();
         }
 
-        tune.settle_shared_bytes().unwrap();
+        tune.mirror_shared_bytes().unwrap();
 
         for (cell, (wide, straddle)) in [1.0, 2.0, 3.0, 4.0]
             .into_iter()
@@ -1181,7 +1191,7 @@ inside = scalar, U08, 4, "x", 1, 0, 7, 255, 0
         let mut tune = Tune::from_definition(&definition);
         tune.set_image_raw("inside", 0, 7.0).unwrap();
 
-        tune.settle_shared_bytes().unwrap();
+        tune.mirror_shared_bytes().unwrap();
 
         assert_eq!(tune.text("note").unwrap(), "");
         assert_eq!(tune.raw_at("inside", 0).unwrap(), 7.0);
@@ -1213,7 +1223,7 @@ second = scalar, U08, 0, "x", 1, 0, 7, 255, 0
         tune.set_image_raw("wide", 3, 4.0).unwrap();
         tune.set_image_raw("straddle", 0, 5.0).unwrap();
 
-        tune.settle_shared_bytes().unwrap();
+        tune.mirror_shared_bytes().unwrap();
 
         assert_eq!(
             tune.raw_at("first", 0).unwrap(),
@@ -1259,7 +1269,7 @@ note = string, ASCII, 8
             tune.set_image_raw("owner", index, value).unwrap();
         }
 
-        tune.settle_shared_bytes().unwrap();
+        tune.mirror_shared_bytes().unwrap();
 
         assert_eq!(
             tune.raw_at("view", 0).unwrap(),
@@ -1299,17 +1309,29 @@ note = string, ASCII, 8
     }
 
     #[test]
-    fn a_snapshot_keeps_values_and_drops_edit_times() {
+    fn forking_values_keeps_values_and_drops_edit_times() {
         let mut tune = Tune::from_definition(&definition());
         tune.set_user("reqFuel", 5.0).unwrap();
         let at = UNIX_EPOCH;
         tune.set_user_at_time("reqFuel", 0, 7.0, at).unwrap();
 
-        let snapshot = tune.snapshot();
+        let fork = tune.fork_values();
 
-        assert_eq!(snapshot.scalar_raw("reqFuel").unwrap(), 70.0);
-        assert_eq!(snapshot.last_edit("reqFuel", 0, 0), None);
+        assert_eq!(fork.scalar_raw("reqFuel").unwrap(), 70.0);
+        assert_eq!(fork.last_edit("reqFuel", 0, 0), None);
         assert!(tune.last_edit("reqFuel", 0, 0).is_some());
+    }
+
+    #[test]
+    fn consuming_a_fork_keeps_values_and_drops_edit_times() {
+        let mut tune = Tune::from_definition(&definition());
+        tune.set_user_at_time("reqFuel", 0, 7.0, UNIX_EPOCH)
+            .unwrap();
+
+        let fork = tune.into_fork_values();
+
+        assert_eq!(fork.scalar_raw("reqFuel").unwrap(), 70.0);
+        assert_eq!(fork.last_edit("reqFuel", 0, 0), None);
     }
 
     #[test]
@@ -1322,7 +1344,7 @@ note = string, ASCII, 8
         let mut imported = Tune::from_definition(&definition);
         imported.set_user("reqFuel", 3.0).expect("value is set");
 
-        target.adopt_values(&imported).expect("layouts match");
+        target.replace_values(&imported).expect("layouts match");
 
         assert_eq!(target.scalar_raw("reqFuel").expect("imported"), 30.0);
         assert_eq!(target.last_edit("reqFuel", 0, 0), None);
@@ -1343,7 +1365,7 @@ note = string, ASCII, 8
         imported.values[note] = Values::Numbers(vec![1.0]);
 
         assert_eq!(
-            target.adopt_values(&imported),
+            target.replace_values(&imported),
             Err(TuneError::LayoutMismatch),
         );
         assert_eq!(target.text("note").expect("text is unchanged"), "");
@@ -1362,7 +1384,7 @@ note = string, ASCII, 8
         imported.values[req_fuel] = Values::Text("nope".to_owned());
 
         assert_eq!(
-            target.adopt_values(&imported),
+            target.replace_values(&imported),
             Err(TuneError::LayoutMismatch),
         );
         assert_eq!(target.scalar_raw("reqFuel").expect("unchanged"), 0.0);

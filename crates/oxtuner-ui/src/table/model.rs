@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use oxtuner_core::{AxisEdit, AxisKind, CellEdit, CellState, TableView};
+use oxtuner_core::{AxisEdit, AxisKind, CellEdit, CellMark, TableView};
 
 /// How many displayed rows PageUp/PageDown move.
 pub const PAGE_ROWS: usize = 10;
@@ -616,9 +616,9 @@ impl TableModel {
 
     /// The core's write state for one cell.
     #[must_use]
-    pub fn state(&self, cell: CellPos) -> CellState {
+    pub fn state(&self, cell: CellPos) -> CellMark {
         let Some(table) = &self.table else {
-            return CellState::Unknown;
+            return CellMark::Unknown;
         };
         table
             .states
@@ -628,7 +628,7 @@ impl TableModel {
                     .saturating_add(cell.column),
             )
             .copied()
-            .unwrap_or(CellState::Unknown)
+            .unwrap_or(CellMark::Unknown)
     }
 
     /// Whether the cell differs from the file baseline.
@@ -1906,7 +1906,7 @@ mod tests {
             digits: 0,
             units: "%".to_owned(),
             cells,
-            states: vec![CellState::Unknown; rows * columns],
+            states: vec![CellMark::Unknown; rows * columns],
             changed: vec![false; rows * columns],
             x_axis: oxtuner_core::AxisView {
                 name: "rpmBins".to_owned(),

@@ -27,7 +27,7 @@ fn a_controller_command_marks_the_ecu_image_stale() {
     core.open(dir.path());
     core.connect(SimConfig::default());
     core.read_all();
-    assert_ne!(core.table().states[0], oxtuner_core::CellState::Unknown);
+    assert_ne!(core.table().states[0], oxtuner_core::CellMark::Unknown);
 
     let event = core.run_command("cmdPing");
 
@@ -44,7 +44,7 @@ fn a_controller_command_marks_the_ecu_image_stale() {
 
     assert_eq!(
         core.table().states[0],
-        oxtuner_core::CellState::Unknown,
+        oxtuner_core::CellMark::Unknown,
         "a raw controller action bypasses memory synchronization"
     );
 
@@ -57,7 +57,7 @@ fn a_controller_command_marks_the_ecu_image_stale() {
 
     // A fresh read makes the ECU image authoritative again.
     core.read_all();
-    assert_ne!(core.table().states[0], oxtuner_core::CellState::Unknown);
+    assert_ne!(core.table().states[0], oxtuner_core::CellMark::Unknown);
 
     core.close();
 }

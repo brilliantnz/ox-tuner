@@ -38,7 +38,7 @@ use crate::check::LoadReport;
 use crate::definition_cache::DefinitionSource;
 use crate::load::FileValueError;
 use crate::msq::{Msq, MsqError};
-use crate::sidecar::ProjectState;
+use crate::sidecar::ProjectFile;
 
 /// The tune file inside a project.
 pub const TUNE_FILE: &str = "CurrentTune.msq";
@@ -315,7 +315,7 @@ pub struct Project {
     msq: Msq,
     images: TuneImages,
     report: LoadReport,
-    state: ProjectState,
+    state: ProjectFile,
     /// Whether the state file may be written back.
     ///
     /// A sidecar from a newer build reads as the default but is never

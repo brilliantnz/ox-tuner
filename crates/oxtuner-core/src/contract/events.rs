@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use oxtuner_datalog::SessionLogReport;
 use oxtuner_protocol::LinkMode;
-use oxtuner_tune::TuneStatus;
+use oxtuner_tune::TuneHealth;
 
 use crate::menu::MenuNode;
 
@@ -261,7 +261,7 @@ pub enum Event {
         /// The command this answers.
         op: OpId,
         /// The derived state.
-        status: TuneStatus,
+        status: TuneHealth,
     },
     /// The global write switch changed.
     WriteAccessChanged {

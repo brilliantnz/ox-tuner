@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use oxtuner_project::hash::{hex, sha256};
 use oxtuner_project::{
-    ConnectionSeed, CreateRequest, IssueKind, Project, ProjectError, ProjectLayout, ProjectState,
+    ConnectionSeed, CreateRequest, IssueKind, Project, ProjectError, ProjectFile, ProjectLayout,
     TUNE_FILE, WritePolicy, inspect_definition,
 };
 use uuid::Uuid;
@@ -361,7 +361,7 @@ fn a_save_records_project_state_inside_the_sidecar() {
     assert_eq!(state.definition.sha256, hex(&sha256(&definition_bytes)));
     assert_eq!(state.definition.signature, "speeduino 202501");
 
-    let reread = ProjectState::read(dir.path())
+    let reread = ProjectFile::read(dir.path())
         .expect("the state is readable")
         .expect("the state was written");
     assert_eq!(&reread, state);
@@ -378,7 +378,7 @@ fn a_corrupt_sidecar_does_not_block_opening_and_heals_on_save() {
 
     project.save().expect("the save heals the file");
 
-    let healed = ProjectState::read(dir.path())
+    let healed = ProjectFile::read(dir.path())
         .expect("the state is readable")
         .expect("the state was rewritten");
     assert_eq!(&healed, project.state());

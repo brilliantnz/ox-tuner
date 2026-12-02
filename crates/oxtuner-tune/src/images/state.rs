@@ -12,7 +12,7 @@ use super::TuneImages;
     reason = "the sync state machine has a closed set of outcomes"
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum CellState {
+pub enum CellMark {
     /// Working, RAM and flash agree (or the cell was never connected and the
     /// caller treats unknown as synced — the model never does).
     Synced,
@@ -32,7 +32,7 @@ pub enum CellState {
     NotApplicable,
 }
 
-impl CellState {
+impl CellMark {
     /// A stable label for logs and UI keys.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -47,7 +47,7 @@ impl CellState {
     }
 }
 
-impl fmt::Display for CellState {
+impl fmt::Display for CellMark {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.as_str())
     }
@@ -60,7 +60,7 @@ pub struct PageState {
     /// Page number as written in the INI.
     pub page: IniPage,
     /// The most severe state of any cell on the page.
-    pub state: CellState,
+    pub state: CellMark,
     /// Number of cells on the page.
     pub cells: usize,
     /// Number of cells that differ from the baseline.
@@ -70,9 +70,9 @@ pub struct PageState {
 /// A status bar's worth of information.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TuneStatus {
+pub struct TuneHealth {
     /// Overall state.
-    pub state: CellState,
+    pub state: CellMark,
     /// Working vs. the `.msq` baseline.
     pub unsaved: TuneDiff,
     /// Working vs. confirmed RAM.
@@ -88,7 +88,7 @@ pub struct TuneStatus {
     pub flash_known: bool,
 }
 
-impl fmt::Display for TuneStatus {
+impl fmt::Display for TuneHealth {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}", self.state)?;
         if !self.unsaved.is_empty() {
@@ -109,17 +109,17 @@ impl fmt::Display for TuneStatus {
 
 /// The most severe state wins: a page containing one failed write is not
 /// "in RAM", even if every other cell is.
-pub(super) fn aggregate(states: impl Iterator<Item = CellState>) -> CellState {
-    let mut result = CellState::NotApplicable;
+pub(super) fn aggregate(states: impl Iterator<Item = CellMark>) -> CellMark {
+    let mut result = CellMark::NotApplicable;
     for state in states {
-        let rank = |state: CellState| match state {
-            CellState::WriteFailed => 6,
-            CellState::Conflict => 5,
-            CellState::Unknown => 4,
-            CellState::LocalDirty => 3,
-            CellState::InRam => 2,
-            CellState::Synced => 1,
-            CellState::NotApplicable => 0,
+        let rank = |state: CellMark| match state {
+            CellMark::WriteFailed => 6,
+            CellMark::Conflict => 5,
+            CellMark::Unknown => 4,
+            CellMark::LocalDirty => 3,
+            CellMark::InRam => 2,
+            CellMark::Synced => 1,
+            CellMark::NotApplicable => 0,
         };
         if rank(state) > rank(result) {
             result = state;
@@ -140,11 +140,11 @@ pub struct StateTable {
     /// Every cell state, in one buffer with one region per variable. A
     /// definition with hundreds of variables otherwise pays a heap allocation
     /// per variable, and the grid reads the cells in an inner loop.
-    cells: Vec<CellState>,
+    cells: Vec<CellMark>,
     /// Where each variable's region starts, plus one final end offset.
     offsets: Vec<usize>,
     pages: Vec<PageState>,
-    overall: CellState,
+    overall: CellMark,
 }
 
 impl StateTable {
@@ -182,7 +182,7 @@ impl StateTable {
                 .collect::<Vec<_>>()
         };
         let overall = if pages.is_empty() {
-            CellState::NotApplicable
+            CellMark::NotApplicable
         } else {
             aggregate(pages.iter().map(|page| page.state))
         };
@@ -201,7 +201,7 @@ impl StateTable {
     /// # Errors
     ///
     /// Returns [`TuneError`] when the variable or cell does not exist.
-    pub fn cell(&self, name: &str, row: usize, column: usize) -> Result<CellState, TuneError> {
+    pub fn cell(&self, name: &str, row: usize, column: usize) -> Result<CellMark, TuneError> {
         let variable = self
             .layout
             .index(name)
@@ -232,12 +232,12 @@ impl StateTable {
     }
 
     /// The overall state.
-    pub fn overall(&self) -> CellState {
+    pub fn overall(&self) -> CellMark {
         self.overall
     }
 
     /// Cells in a given state, for the status tooltip.
-    pub fn count(&self, state: CellState) -> usize {
+    pub fn count(&self, state: CellMark) -> usize {
         self.cells.iter().filter(|cell| **cell == state).count()
     }
 }

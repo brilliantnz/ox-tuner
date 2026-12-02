@@ -73,8 +73,8 @@ fn layout(definition: &Definition) -> Arc<TuneLayout> {
 /// A tune that looks connected: RAM and flash equal, every tenth cell edited.
 fn images(layout: Arc<TuneLayout>) -> TuneImages {
     let baseline = Tune::new(Arc::clone(&layout));
-    let mut ram = baseline.snapshot();
-    let mut working = baseline.snapshot();
+    let mut ram = baseline.fork_values();
+    let mut working = baseline.fork_values();
 
     for (index, variable) in layout.variables().iter().enumerate() {
         if variable.owner != oxtuner_tune::Owner::Page(oxtuner_tune::IniPage::FIRST) {
@@ -131,14 +131,14 @@ fn budget(criterion: &mut Criterion) {
 
     // One edit re-derives the constants whose bytes it moved. This is what a
     // table keystroke and a dialog change cost on top of the edit itself.
-    criterion.bench_function("reconcile_shared_bytes_15_pages", |bencher| {
-        let mut edited = images.working().snapshot();
+    criterion.bench_function("rebind_shared_bytes_15_pages", |bencher| {
+        let mut edited = images.working().fork_values();
         edited
             .set_raw_at("scalar_1_0", 0, 11.0)
             .expect("the fixture variable exists");
         bencher.iter(|| {
             edited
-                .reconcile_shared_bytes(black_box("scalar_1_0"))
+                .rebind_shared_bytes(black_box("scalar_1_0"))
                 .expect("the page reconciles");
         });
     });
@@ -146,7 +146,7 @@ fn budget(criterion: &mut Criterion) {
     // The fixture above has no shared bytes, so it measures the page round trip
     // alone. This one is the shape the re-derivation exists for: two tables over
     // the same bytes and a word split between two bit fields.
-    criterion.bench_function("reconcile_shared_bytes_peer_page", |bencher| {
+    criterion.bench_function("rebind_shared_bytes_peer_page", |bencher| {
         let definition = parse_str(
             "\
 [MegaTune]
@@ -171,7 +171,7 @@ high = bits, U08, 256, [4:7]
             .expect("the fixture variable exists");
         bencher.iter(|| {
             edited
-                .reconcile_shared_bytes(black_box("peerA"))
+                .rebind_shared_bytes(black_box("peerA"))
                 .expect("the page reconciles");
         });
     });
