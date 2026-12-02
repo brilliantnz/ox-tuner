@@ -269,6 +269,125 @@ fn changing_an_included_file_is_a_miss() {
 }
 
 #[test]
+fn changing_an_include_in_project_inc_is_a_miss() {
+    let fixture = Fixture::new("inc-cache");
+    let definition = DEFINITION.replace(
+        "reqFuel = scalar, U08, 0, \"ms\", 1, 0, 0, 255, 0",
+        "reqFuel = scalar, U08, 0, \"ms\", 1, 0, 0, 255, 0\n#include extra.inc",
+    );
+    fs::write(fixture.definition(), definition).unwrap();
+    let inc = fixture.root.join("inc");
+    fs::create_dir_all(&inc).unwrap();
+    fs::write(
+        inc.join("extra.inc"),
+        "included = scalar, U08, 2, \"first\", 1, 0, 0, 255, 0\n",
+    )
+    .unwrap();
+
+    let first = fixture.open();
+    assert_eq!(first.definition_source(), DefinitionSource::Parsed);
+    assert_eq!(
+        first
+            .definition()
+            .constant("included")
+            .unwrap()
+            .units
+            .to_string(),
+        "first"
+    );
+    let cached = fixture.open();
+    assert_eq!(cached.definition_source(), DefinitionSource::Cache);
+
+    fs::write(
+        inc.join("extra.inc"),
+        "included = scalar, U08, 2, \"second\", 1, 0, 0, 255, 0\n",
+    )
+    .unwrap();
+    let second = fixture.open();
+    assert_eq!(second.definition_source(), DefinitionSource::Parsed);
+    assert_eq!(
+        second
+            .definition()
+            .constant("included")
+            .unwrap()
+            .units
+            .to_string(),
+        "second"
+    );
+}
+
+#[test]
+fn an_include_moving_to_a_higher_priority_base_is_a_miss() {
+    const SAME: &str = "included = scalar, U08, 2, \"shared\", 1, 0, 0, 255, 0\n";
+
+    let fixture = Fixture::new("inc-priority");
+    let definition = DEFINITION.replace(
+        "reqFuel = scalar, U08, 0, \"ms\", 1, 0, 0, 255, 0",
+        "reqFuel = scalar, U08, 0, \"ms\", 1, 0, 0, 255, 0\n#include extra.inc",
+    );
+    fs::write(fixture.definition(), definition).unwrap();
+    let inc = fixture.root.join("inc");
+    fs::create_dir_all(&inc).unwrap();
+    fs::write(inc.join("extra.inc"), SAME).unwrap();
+
+    let first = fixture.open();
+    assert_eq!(first.definition_source(), DefinitionSource::Parsed);
+    assert_eq!(fixture.open().definition_source(), DefinitionSource::Cache);
+
+    // Only the winning base changes: both fragments hold identical bytes.
+    fs::write(fixture.root.join("projectCfg/extra.inc"), SAME).unwrap();
+    let moved = fixture.open();
+    assert_eq!(moved.definition_source(), DefinitionSource::Parsed);
+    assert_eq!(
+        moved
+            .definition()
+            .constant("included")
+            .unwrap()
+            .units
+            .to_string(),
+        "shared"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn retargeting_a_symlinked_include_is_a_miss() {
+    use std::os::unix::fs::symlink;
+
+    const SAME: &str = "included = scalar, U08, 2, \"shared\", 1, 0, 0, 255, 0\n";
+
+    let fixture = Fixture::new("alias-cache");
+    let definition = DEFINITION.replace(
+        "reqFuel = scalar, U08, 0, \"ms\", 1, 0, 0, 255, 0",
+        "reqFuel = scalar, U08, 0, \"ms\", 1, 0, 0, 255, 0\n#include alias.inc",
+    );
+    fs::write(fixture.definition(), definition).unwrap();
+    let config = fixture.root.join("projectCfg");
+    fs::write(config.join("first.inc"), SAME).unwrap();
+    fs::write(config.join("second.inc"), SAME).unwrap();
+    symlink(config.join("first.inc"), config.join("alias.inc")).unwrap();
+
+    let first = fixture.open();
+    assert_eq!(first.definition_source(), DefinitionSource::Parsed);
+    assert_eq!(fixture.open().definition_source(), DefinitionSource::Cache);
+
+    // Only the canonical target changes: both files hold identical bytes.
+    fs::remove_file(config.join("alias.inc")).unwrap();
+    symlink(config.join("second.inc"), config.join("alias.inc")).unwrap();
+    let retargeted = fixture.open();
+    assert_eq!(retargeted.definition_source(), DefinitionSource::Parsed);
+    assert_eq!(
+        retargeted
+            .definition()
+            .constant("included")
+            .unwrap()
+            .units
+            .to_string(),
+        "shared"
+    );
+}
+
+#[test]
 fn a_corrupt_or_missing_cache_is_rebuilt() {
     let fixture = Fixture::new("corrupt");
     fixture.open();

@@ -21,7 +21,7 @@
 //!   caller-supplied cache directory (ADR-0026).
 //! - **Cached, never owned.** A caller may pass a cache directory
 //!   ([`Project::open_with_cache`]); the parsed definition is then memoized by
-//!   content, settings and parser version. The cache is a derived artifact:
+//!   content, settings, parser version and ordered include bases. The cache is a derived artifact:
 //!   deleting it costs one parse and changes nothing about the project, and a
 //!   read-only project is still cacheable because the cache lives outside it.
 //! - **No silent guesses.** A signature/page/size mismatch opens the tune
@@ -58,6 +58,7 @@ pub mod check;
 mod definition_cache;
 mod flags;
 pub mod hash;
+mod include;
 pub mod inspect;
 pub mod load;
 pub mod msq;

@@ -54,7 +54,7 @@ use oxtuner_ini::{
 use serde::{Deserialize, Serialize};
 
 use crate::hash;
-use crate::project::{normalize_include_name, read_include_canonical};
+use crate::include::{IncludeBases, normalize_include_name};
 
 /// Identifies the definition cache envelope. Keep it at its initial value while
 /// the app is experimental: the serialized model is expected to change, so
@@ -104,24 +104,40 @@ pub enum DefinitionSource {
 /// the recorded `None` no longer matches and the entry is a miss.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct IncludeFingerprint {
-    /// Resolved base-relative path, not the written spelling.
+    /// Index of the search base that supplied the file; `u16::MAX` when the
+    /// name resolved in none of them.
+    pub(crate) base: u16,
+    /// Normalized written name, so a symlinked alias keeps its own identity.
     pub(crate) path: String,
+    /// Canonical base-relative identity, so retargeting an alias is a miss even
+    /// when the two files hold the same bytes.
+    pub(crate) identity: String,
     pub(crate) sha256: Option<[u8; 32]>,
 }
 
 impl IncludeFingerprint {
     /// Fingerprints one resolver answer.
-    pub(crate) fn new(path: &str, content: Option<&str>) -> Self {
+    pub(crate) fn new(base: u16, path: &str, identity: &str, content: Option<&str>) -> Self {
         Self {
+            base,
             path: path.to_owned(),
+            identity: identity.to_owned(),
             sha256: content.map(|text| hash::sha256(text.as_bytes())),
         }
     }
 
-    /// Whether the resolved file still has the same content.
-    fn matches(&self, base: &Path) -> bool {
-        read_include_canonical(base, &self.path).map(|(_, text)| hash::sha256(text.as_bytes()))
-            == self.sha256
+    /// Whether the same base and file still win with the same bytes.
+    fn matches(&self, bases: &IncludeBases) -> bool {
+        match (bases.resolve(&self.path), self.sha256) {
+            (None, None) => true,
+            (Some(resolved), Some(expected)) => {
+                resolved.base == self.base
+                    && resolved.requested == self.path
+                    && resolved.path == self.identity
+                    && hash::sha256(resolved.text.as_bytes()) == expected
+            }
+            _ => false,
+        }
     }
 }
 
@@ -288,14 +304,14 @@ fn attach_tables(
 pub(crate) struct DefinitionCache {
     directory: PathBuf,
     path: PathBuf,
-    base: PathBuf,
+    bases: IncludeBases,
     key: CacheKey,
 }
 
 impl DefinitionCache {
     /// Builds the lookup for one definition, or `None` when the key cannot be
     /// encoded (which would mean a bug in a fixed-size key). Used by tests
-    /// that hand over a non-canonical path.
+    /// that hand over non-canonical paths.
     #[cfg(test)]
     pub(crate) fn new(
         directory: &Path,
@@ -303,22 +319,26 @@ impl DefinitionCache {
         definition_digest: [u8; 32],
         settings: &SettingsContext,
     ) -> Option<Self> {
-        let base = fs::canonicalize(base).unwrap_or_else(|_| base.to_owned());
-        Self::with_canonical_base(directory, &base, definition_digest, settings)
+        Self::with_canonical_base(
+            directory,
+            &IncludeBases::new(&[base.to_path_buf()]),
+            definition_digest,
+            settings,
+        )
     }
 
-    /// Same as [`Self::new`] when the caller already has the canonical base,
-    /// so one project open resolves the path only once.
+    /// Same as [`Self::new`] when the caller already has the canonical bases,
+    /// so one project open resolves the directories only once.
     pub(crate) fn with_canonical_base(
         directory: &Path,
-        base: &Path,
+        bases: &IncludeBases,
         definition_digest: [u8; 32],
         settings: &SettingsContext,
     ) -> Option<Self> {
         let key = CacheKey {
             definition: definition_digest,
             settings: settings_digest(settings)?,
-            source: hash::sha256(base.as_os_str().as_encoded_bytes()),
+            source: bases.digest(),
             spec_version: oxtuner_ini::MAX_SPEC_VERSION.to_bits(),
             parser_version: PARSER_VERSION,
             format_version: CACHE_FORMAT_VERSION,
@@ -331,7 +351,7 @@ impl DefinitionCache {
         Some(Self {
             directory: directory.to_owned(),
             path,
-            base: base.to_owned(),
+            bases: bases.clone(),
             key,
         })
     }
@@ -498,7 +518,7 @@ impl DefinitionCache {
     }
 
     fn includes_match(&self, includes: &[IncludeFingerprint]) -> bool {
-        includes.iter().all(|include| include.matches(&self.base))
+        includes.iter().all(|include| include.matches(&self.bases))
     }
 }
 
@@ -598,47 +618,60 @@ fn prune(directory: &Path) {
 
 /// Collects the `#include` answers while the preprocessor resolves them.
 pub(crate) struct IncludeRecorder {
-    base: PathBuf,
+    bases: IncludeBases,
     includes: RefCell<Vec<IncludeFingerprint>>,
 }
 
 impl IncludeRecorder {
-    /// The caller passes an already-canonical base, so one project open
-    /// resolves the directory only once.
-    pub(crate) fn new(base: &Path) -> Self {
+    /// The caller passes already-canonical bases, so one project open resolves
+    /// the directories only once.
+    pub(crate) fn new(bases: &IncludeBases) -> Self {
         Self {
-            base: base.to_owned(),
+            bases: bases.clone(),
             includes: RefCell::new(Vec::new()),
         }
     }
 
     /// Resolves one include and records what it saw under its resolved path.
     pub(crate) fn resolve(&self, request: IncludeRequest<'_>) -> Option<Include> {
-        let resolved = read_include_canonical(&self.base, request.path);
+        let resolved = self.bases.resolve(request.path);
         // A missing file is still an input: the preprocessor reports its
         // absence, and a file created later must miss the cache. A refused
         // name keeps a separator-normalized spelling, so both ways of writing
         // it share one cache key.
-        let identity = resolved.as_ref().map_or_else(
+        let (base, written, canonical) = resolved.as_ref().map_or_else(
             || {
-                normalize_include_name(request.path)
-                    .unwrap_or_else(|| request.path.replace('\\', "/"))
+                let written = normalize_include_name(request.path)
+                    .unwrap_or_else(|| request.path.replace('\\', "/"));
+                (u16::MAX, written.clone(), written)
             },
-            |(path, _)| path.clone(),
+            |resolved| {
+                (
+                    resolved.base,
+                    resolved.requested.clone(),
+                    resolved.path.clone(),
+                )
+            },
         );
-        let fingerprint =
-            IncludeFingerprint::new(&identity, resolved.as_ref().map(|(_, text)| text.as_str()));
+        let fingerprint = IncludeFingerprint::new(
+            base,
+            &written,
+            &canonical,
+            resolved.as_ref().map(|resolved| resolved.text.as_str()),
+        );
 
         let mut includes = self.includes.borrow_mut();
         // A file included twice is one input; keeping the first record is
         // enough because both resolutions saw the same bytes.
-        if !includes.iter().any(|include| include.path == identity) {
+        if !includes.iter().any(|include| {
+            include.base == base && include.path == written && include.identity == canonical
+        }) {
             includes.push(fingerprint);
         }
 
-        resolved.map(|(_, text)| Include {
-            path: identity,
-            text,
+        resolved.map(|resolved| Include {
+            path: resolved.path,
+            text: resolved.text,
         })
     }
 
@@ -778,7 +811,8 @@ mod tests {
             DefinitionCache::new(&root, &base, hash::sha256(bytes), &settings()).expect("key");
 
         let canonical_base = fs::canonicalize(&base).expect("canonical base");
-        let recorder = IncludeRecorder::new(&canonical_base);
+        let recorder =
+            IncludeRecorder::new(&IncludeBases::new(std::slice::from_ref(&canonical_base)));
         assert!(recorder.resolve(include("extra.inc")).is_some());
         assert!(recorder.resolve(include("missing.inc")).is_none());
         let includes = recorder.finish();
@@ -809,7 +843,8 @@ mod tests {
             DefinitionCache::new(&root, &base, hash::sha256(bytes), &settings()).expect("key");
 
         let canonical_base = fs::canonicalize(&base).expect("canonical base");
-        let recorder = IncludeRecorder::new(&canonical_base);
+        let recorder =
+            IncludeRecorder::new(&IncludeBases::new(std::slice::from_ref(&canonical_base)));
         let config_file = recorder
             .resolve(include("engine/config.inc"))
             .expect("the config include resolves");
@@ -847,7 +882,8 @@ mod tests {
         fs::write(base.join("engine/pins.inc"), "pin = 1\n").unwrap();
 
         let canonical_base = fs::canonicalize(&base).expect("canonical base");
-        let recorder = IncludeRecorder::new(&canonical_base);
+        let recorder =
+            IncludeRecorder::new(&IncludeBases::new(std::slice::from_ref(&canonical_base)));
         let resolver = |request: IncludeRequest<'_>| recorder.resolve(request);
         let preprocessed = oxtuner_ini::preprocess(
             "#include engine/config.inc\n",
@@ -881,7 +917,9 @@ mod tests {
         let root = temp_dir("backslash-include");
         let base = root.join("projectCfg");
         fs::create_dir_all(&base).unwrap();
-        let recorder = IncludeRecorder::new(&fs::canonicalize(&base).expect("canonical base"));
+        let recorder = IncludeRecorder::new(&IncludeBases::new(&[
+            fs::canonicalize(&base).expect("canonical base")
+        ]));
         assert!(recorder.resolve(include("engine\\pins.inc")).is_none());
         let includes = recorder.finish();
         assert_eq!(includes.len(), 1);
@@ -899,7 +937,9 @@ mod tests {
             "[Constants]\nnPages = 1\npageSize = 64\npage = 1\npinValue = scalar, U08, 0, \"\", 1, 0, 0, 255, 0\n",
         )
         .unwrap();
-        let recorder = IncludeRecorder::new(&fs::canonicalize(&base).expect("canonical base"));
+        let recorder = IncludeRecorder::new(&IncludeBases::new(&[
+            fs::canonicalize(&base).expect("canonical base")
+        ]));
         let resolver = |request: IncludeRequest<'_>| recorder.resolve(request);
 
         let definition = oxtuner_ini::parse_str_with_source(

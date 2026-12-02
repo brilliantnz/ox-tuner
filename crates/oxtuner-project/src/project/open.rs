@@ -8,6 +8,7 @@ use oxtuner_tune::TuneImages;
 
 use crate::definition_cache::{DefinitionCache, DefinitionSource, IncludeRecorder};
 use crate::flags;
+use crate::include::IncludeBases;
 use crate::load::{self};
 use crate::msq::Msq;
 use crate::sidecar::ProjectState;
@@ -97,6 +98,7 @@ impl Project {
         // properties sit between the INI defaults and that snapshot.
         let files = read_project_files(&config);
         let settings = snapshot_settings(&msq, &files.settings);
+        let bases = IncludeBases::project(root);
         let (definition, definition_source) = {
             let _span = tracing::debug_span!("project_definition_load").entered();
             load_definition(
@@ -104,7 +106,7 @@ impl Project {
                 definition_digest,
                 &settings,
                 &definition_path,
-                &config,
+                &bases,
                 cache_dir,
             )
         }?;
@@ -221,7 +223,7 @@ impl Project {
         let msq_ms = elapsed_ms(&mut phase);
 
         let settings = snapshot_settings(&msq, &[]);
-        let base = definition_path.parent().unwrap_or(Path::new("."));
+        let bases = IncludeBases::beside(definition_path);
         let (definition, definition_source) = {
             let _span = tracing::debug_span!("project_definition_load").entered();
             load_definition(
@@ -229,7 +231,7 @@ impl Project {
                 definition_digest,
                 &settings,
                 definition_path,
-                base,
+                &bases,
                 cache_dir,
             )
         }?;
@@ -357,30 +359,28 @@ fn load_definition(
     definition_digest: [u8; 32],
     settings: &SettingsContext,
     definition_path: &Path,
-    base: &Path,
+    bases: &IncludeBases,
     cache_dir: Option<&Path>,
 ) -> Result<(Definition, DefinitionSource), ProjectError> {
     // One owner of the include-base invariant, for both folder and standalone
     // opens: the cache key, every fingerprint and every `#include` read need
-    // the same resolved directory.
-    let base = canonical_base(base).unwrap_or_else(|| base.to_owned());
-    let base = base.as_path();
+    // the same ordered directories.
     let cache = cache_dir.and_then(|directory| {
-        DefinitionCache::with_canonical_base(directory, base, definition_digest, settings)
+        DefinitionCache::with_canonical_base(directory, bases, definition_digest, settings)
     });
 
     if let Some(cache) = &cache
         && let Some(definition) = cache.load()
     {
         tracing::debug!(
-            base = %base.display(),
+            bases = ?bases.dirs(),
             "definition loaded from the cache"
         );
         return Ok((definition, DefinitionSource::Cache));
     }
 
     let text = oxtuner_ini::source::decode(bytes).text;
-    let recorder = IncludeRecorder::new(base);
+    let recorder = IncludeRecorder::new(bases);
     let resolver = |request: oxtuner_ini::IncludeRequest<'_>| recorder.resolve(request);
     // Diagnostics name the file, not its absolute location: the resolver's
     // include paths are already base-relative, and the top file should match.
@@ -398,115 +398,6 @@ fn load_definition(
     }
 
     Ok((definition, DefinitionSource::Parsed))
-}
-
-/// Canonicalizes an include base once, so a project open does not repeat the
-/// same syscall for every include and every cache fingerprint check.
-pub(crate) fn canonical_base(base: &Path) -> Option<PathBuf> {
-    let base = if base.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        base
-    };
-    match fs::canonicalize(base) {
-        Ok(base) => Some(base),
-        Err(error) => {
-            tracing::debug!(
-                base = %base.display(),
-                %error,
-                "the include base directory could not be resolved"
-            );
-            None
-        }
-    }
-}
-
-/// Reads an `#include` file from `base`, refusing to leave it. Use
-/// [`canonical_base`] once and [`read_include_canonical`] for repeated reads.
-pub(crate) fn read_include(base: &Path, name: &str) -> Option<String> {
-    let base = canonical_base(base)?;
-    read_include_canonical(&base, name).map(|(_, text)| text)
-}
-
-/// Normalizes an `#include` name to a base-relative, `/`-separated path.
-///
-/// Definition files are written on every platform, so `engine\pins.inc` and
-/// `engine/pins.inc` name the same file. Returns `None` for an absolute name or
-/// one containing `..`, so the caller can refuse before touching the
-/// filesystem.
-pub(crate) fn normalize_include_name(name: &str) -> Option<String> {
-    let name = name.replace('\\', "/");
-
-    // A drive-relative name (`C:pins.inc`) is absolute enough to leave the
-    // base on Windows; `//server/share` is already caught by the root check.
-    let drive_relative = name
-        .as_bytes()
-        .split_first()
-        .is_some_and(|(first, rest)| first.is_ascii_alphabetic() && rest.starts_with(b":"));
-    if name.starts_with('/') || drive_relative {
-        return None;
-    }
-
-    let mut components = Vec::new();
-    for component in name.split('/') {
-        match component {
-            "" | "." => {}
-            ".." => return None,
-            component => components.push(component),
-        }
-    }
-
-    if components.is_empty() {
-        return None;
-    }
-
-    Some(components.join("/"))
-}
-
-/// Reads an `#include` from an already-canonical base.
-///
-/// Returns the resolved identity (base-relative, `/`-separated) alongside the
-/// decoded text. The identity is what cycle detection and cache fingerprints
-/// use; two spellings of one file produce the same key.
-pub(crate) fn read_include_canonical(base: &Path, name: &str) -> Option<(String, String)> {
-    // Normalize before building the path: on Unix a backslash is an ordinary
-    // filename byte, so an unnormalized name would miss a file that exists.
-    // The traversal checks therefore see the same components the filesystem
-    // will.
-    let name = normalize_include_name(name)?;
-
-    // A symlink inside the definition directory can point anywhere, so the
-    // lexical normalization alone does not keep the read inside `base`.
-    // Resolve both sides and compare.
-    let path = match fs::canonicalize(base.join(&name)) {
-        Ok(path) => path,
-        Err(error) => {
-            tracing::debug!(include = %name, %error, "an include path could not be resolved");
-            return None;
-        }
-    };
-    if !path.starts_with(base) {
-        return None;
-    }
-
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            tracing::debug!(
-                path = %path.display(),
-                %error,
-                "an include file could not be read"
-            );
-            return None;
-        }
-    };
-    let relative = path.strip_prefix(base).ok()?;
-    let identity = relative
-        .components()
-        .map(|component| component.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/");
-    Some((identity, oxtuner_ini::source::decode(&bytes).text))
 }
 
 /// The settings context a tune's `<settings>` snapshot describes.
