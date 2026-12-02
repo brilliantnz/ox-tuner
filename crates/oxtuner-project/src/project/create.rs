@@ -21,7 +21,7 @@ use uuid::Uuid;
 use super::{CONFIG_DIR, MAIN_DEFINITION, PROPERTIES_FILE, Project, ProjectError, TUNE_FILE};
 use crate::include::{INCLUDE_DIR, IncludeBases, IncludeFile};
 use crate::msq::{Msq, ScaffoldOptions, WritePolicy};
-use crate::sidecar::ProjectLayout;
+use crate::sidecar::PanelLayout;
 
 /// The longest folder name creation accepts.
 ///
@@ -75,7 +75,7 @@ pub struct CreateRequest {
     /// Creation is not the place to invent a layout: the caller hands over the
     /// one the user already arranged, so a new project keeps the workspace as
     /// it is.
-    pub layout: ProjectLayout,
+    pub layout: PanelLayout,
     /// The save-time stamp written into the tune and properties headers.
     ///
     /// The caller formats it (the core injects the clock), so tests can assert
@@ -199,7 +199,7 @@ impl Project {
             );
         })?;
 
-        prepared.create(None, WritePolicy::SparseFromDefaults, None)
+        prepared.create(None, WritePolicy::SparseDefaults, None)
     }
 
     /// Validates a create request and parses its definition, writing nothing.
@@ -375,8 +375,8 @@ impl PreparedProject {
     /// created from one. Its page-backed values win over the definition's
     /// defaults; PC variables keep their defaults because the page protocol
     /// does not carry them. `policy` decides which entries the file carries:
-    /// [`WritePolicy::Full`] for a controller read, and
-    /// [`WritePolicy::SparseFromDefaults`] for a manual definition. A failure
+    /// [`WritePolicy::ControllerImage`] for a controller read, and
+    /// [`WritePolicy::SparseDefaults`] for a manual definition. A failure
     /// removes the folder creation made.
     ///
     /// # Errors

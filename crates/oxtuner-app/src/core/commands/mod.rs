@@ -11,7 +11,7 @@ pub(crate) use edits::{edit_axis, edit_scalar, edit_table, read_dialog, read_tab
 pub(crate) use log::{start_log, stop_log};
 pub(crate) use project::{
     close_project, create_project, create_project_from_ecu, inspect_definition, open_project,
-    refresh_project_availability, save_project_layout, save_tune,
+    refresh_project_availability, save_panel_layout, save_tune,
 };
 pub(crate) use session::{
     adopt_ecu_tune, connect, connect_to_simulator, disconnect, read_all, refresh_ports, save_trace,

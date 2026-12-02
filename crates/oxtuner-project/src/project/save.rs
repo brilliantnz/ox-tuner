@@ -4,8 +4,8 @@ use oxtuner_tune::{Owner, TuneDiff};
 
 use crate::Msq;
 use crate::atomic;
-use crate::msq::{EntryKind, EntryPage};
-use crate::sidecar::{ProjectFile, ProjectLayout};
+use crate::msq::{EntryPage, MsqEntryKind};
+use crate::sidecar::{PanelLayout, ProjectFile};
 
 use super::{Project, ProjectError, SaveOutcome};
 
@@ -41,10 +41,10 @@ impl Project {
             let page = EntryPage::Numbered(page.to_msq());
             let owner_written = written
                 .is_none_or(|names| names.iter().any(|name| name.eq_ignore_ascii_case(owner)));
-            if !owner_written && !document.has_entry(page, EntryKind::Constant, owner) {
+            if !owner_written && !document.has_entry(page, MsqEntryKind::Constant, owner) {
                 continue;
             }
-            document.remove_entry(page, EntryKind::Constant, &spec.name);
+            document.remove_entry(page, MsqEntryKind::Constant, &spec.name);
         }
     }
 
@@ -126,8 +126,8 @@ impl Project {
             // document copy is mutated next.
             let changed = baseline.changed_cells(values);
             let (page, kind) = match spec.ini_page() {
-                Some(page) => (EntryPage::Numbered(page.to_msq()), EntryKind::Constant),
-                None => (EntryPage::Pc, EntryKind::PcVariable),
+                Some(page) => (EntryPage::Numbered(page.to_msq()), MsqEntryKind::Constant),
+                None => (EntryPage::Pc, MsqEntryKind::PcVariable),
             };
             let text = match document.format_entry(page, kind, spec, &self.definition, values) {
                 Ok(text) => text,
@@ -246,7 +246,7 @@ impl Project {
             let text = document
                 .format_entry(
                     EntryPage::Pc,
-                    EntryKind::PcVariable,
+                    MsqEntryKind::PcVariable,
                     spec,
                     &self.definition,
                     values,
@@ -256,7 +256,7 @@ impl Project {
                     source,
                 })?;
             document
-                .put_entry_text(EntryPage::Pc, EntryKind::PcVariable, name, &text)
+                .put_entry_text(EntryPage::Pc, MsqEntryKind::PcVariable, name, &text)
                 .map_err(ProjectError::Msq)?;
         }
 
@@ -283,7 +283,7 @@ impl Project {
     /// # Errors
     ///
     /// Returns [`ProjectError`] when the tune cannot be serialized.
-    pub fn snapshot_msq(&self) -> Result<Vec<u8>, ProjectError> {
+    pub fn export_msq_bytes(&self) -> Result<Vec<u8>, ProjectError> {
         let mut document = self.msq.clone();
         self.remove_alias_entries(&mut document, None);
         for spec in self.layout().variables() {
@@ -297,8 +297,8 @@ impl Project {
                 continue;
             }
             let (page, kind) = match spec.ini_page() {
-                Some(page) => (EntryPage::Numbered(page.to_msq()), EntryKind::Constant),
-                None => (EntryPage::Pc, EntryKind::PcVariable),
+                Some(page) => (EntryPage::Numbered(page.to_msq()), MsqEntryKind::Constant),
+                None => (EntryPage::Pc, MsqEntryKind::PcVariable),
             };
             let Ok(text) = document.format_entry(page, kind, spec, &self.definition, values) else {
                 continue;
@@ -344,7 +344,7 @@ impl Project {
     ///
     /// Returns [`ProjectError::Sidecar`] when the state file cannot be
     /// written. A standalone tune keeps the layout in memory only.
-    pub fn set_layout(&mut self, layout: ProjectLayout) -> Result<(), ProjectError> {
+    pub fn set_panel_layout(&mut self, layout: PanelLayout) -> Result<(), ProjectError> {
         self.state.layout = layout;
         self.persist_state()
     }

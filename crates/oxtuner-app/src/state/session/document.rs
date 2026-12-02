@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, Bounds, Global, Pixels, point, px, size};
-use oxtuner_core::ProjectLayout;
+use oxtuner_core::PanelLayout;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -251,9 +251,9 @@ pub(crate) const fn default_true() -> bool {
 impl Default for LayoutState {
     fn default() -> Self {
         Self {
-            primary_sidebar_width: ProjectLayout::DEFAULT_PRIMARY_SIDEBAR_WIDTH,
-            secondary_sidebar_width: ProjectLayout::DEFAULT_SECONDARY_SIDEBAR_WIDTH,
-            bottom_panel_height: ProjectLayout::DEFAULT_BOTTOM_PANEL_HEIGHT,
+            primary_sidebar_width: PanelLayout::DEFAULT_PRIMARY_SIDEBAR_WIDTH,
+            secondary_sidebar_width: PanelLayout::DEFAULT_SECONDARY_SIDEBAR_WIDTH,
+            bottom_panel_height: PanelLayout::DEFAULT_BOTTOM_PANEL_HEIGHT,
             primary_sidebar_visible: true,
             secondary_sidebar_visible: true,
             bottom_panel_visible: true,
@@ -282,8 +282,8 @@ impl LayoutState {
     }
 
     /// The project state this layout is stored as.
-    pub(crate) fn to_project_layout(&self) -> ProjectLayout {
-        ProjectLayout {
+    pub(crate) fn to_panel_layout(&self) -> PanelLayout {
+        PanelLayout {
             primary_sidebar_width: self.primary_sidebar_width,
             secondary_sidebar_width: self.secondary_sidebar_width,
             bottom_panel_height: self.bottom_panel_height,
@@ -299,7 +299,7 @@ impl LayoutState {
     /// The stored numbers are used as they are: [`Self::primary_sidebar`] and
     /// the other readers clamp them, so a file edited by hand cannot open a
     /// panel at an unusable size.
-    pub(crate) fn apply_project_layout(&mut self, layout: &ProjectLayout) {
+    pub(crate) fn apply_panel_layout(&mut self, layout: &PanelLayout) {
         self.primary_sidebar_width = layout.primary_sidebar_width;
         self.secondary_sidebar_width = layout.secondary_sidebar_width;
         self.bottom_panel_height = layout.bottom_panel_height;

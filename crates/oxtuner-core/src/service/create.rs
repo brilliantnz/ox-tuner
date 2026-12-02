@@ -266,10 +266,11 @@ pub(super) fn finish(
         .and_then(|connection| connection.connection.version_text.as_deref());
     let root = create.prepared.root().to_path_buf();
 
-    match create
-        .prepared
-        .create(seed, oxtuner_project::WritePolicy::Full, firmware_text)
-    {
+    match create.prepared.create(
+        seed,
+        oxtuner_project::WritePolicy::ControllerImage,
+        firmware_text,
+    ) {
         Ok(project) => adopt_project(
             project,
             create.op,
@@ -337,7 +338,7 @@ fn remember_connection(request: &mut CreateRequest, link: &PortChoice) {
 mod tests {
     use std::path::PathBuf;
 
-    use oxtuner_project::ProjectLayout;
+    use oxtuner_project::PanelLayout;
 
     use super::*;
 
@@ -349,7 +350,7 @@ mod tests {
             expected_signature: None,
             settings: Vec::new(),
             connection: None,
-            layout: ProjectLayout::default(),
+            layout: PanelLayout::default(),
             write_stamp: None,
         }
     }

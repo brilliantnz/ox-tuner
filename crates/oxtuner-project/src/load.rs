@@ -31,7 +31,7 @@ use oxtuner_ini::{ChannelKind, DataType, Definition, Shape};
 use oxtuner_tune::{EntryShape, Owner, PageRebuild, Tune, TuneLayout, Values, VariableSpec};
 
 use crate::check::{IssueKind, LoadReport, check_page_data};
-use crate::msq::{Entry, Msq};
+use crate::msq::{Msq, MsqEntry};
 
 /// A tune loaded from a `.msq`, with its frozen layout and the load report.
 #[derive(Debug)]
@@ -813,7 +813,7 @@ fn load_entry(
     tune: &mut Tune,
     spec: &VariableSpec,
     definition: &Definition,
-    entry: &Entry,
+    entry: &MsqEntry,
     report: &mut LoadReport,
 ) -> Result<(), String> {
     match spec.shape {
@@ -848,7 +848,7 @@ fn load_entry(
 fn load_numbers(
     tune: &mut Tune,
     spec: &VariableSpec,
-    entry: &Entry,
+    entry: &MsqEntry,
     report: &mut LoadReport,
 ) -> Result<(), String> {
     let tokens = entry.tokens();
@@ -957,7 +957,7 @@ fn load_numbers(
 fn label_to_raw(
     spec: &VariableSpec,
     definition: &Definition,
-    entry: &Entry,
+    entry: &MsqEntry,
 ) -> Result<f64, String> {
     let written = entry.value.trim();
     // `TunerStudio` writes the chosen label back with the separator that

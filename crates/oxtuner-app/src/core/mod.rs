@@ -40,7 +40,7 @@ pub(crate) use commands::{
     edit_scalar, edit_table, import_tune, import_tune_with_consent, inspect_definition,
     list_snapshots, open_project, read_dialog, read_journal, read_table, refresh_ports,
     refresh_project_availability, report_failure, request_shutdown, resolve_conflicts,
-    restore_snapshot, revert_target, revert_tune, run_controller_command, save_project_layout,
+    restore_snapshot, revert_target, revert_tune, run_controller_command, save_panel_layout,
     save_trace, save_tune, set_writes_enabled, start_log, stop_log, test_connection, write_to_ram,
 };
 pub(crate) use service::CoreService;

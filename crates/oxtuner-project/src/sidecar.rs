@@ -42,7 +42,7 @@ pub struct ProjectFile {
     /// The connection this project last used.
     pub connection: ConnectionState,
     /// The project's panel layout.
-    pub layout: ProjectLayout,
+    pub layout: PanelLayout,
 }
 
 impl Default for ProjectFile {
@@ -51,7 +51,7 @@ impl Default for ProjectFile {
             schema_version: STATE_SCHEMA_VERSION,
             definition: DefinitionRef::default(),
             connection: ConnectionState::default(),
-            layout: ProjectLayout::default(),
+            layout: PanelLayout::default(),
         }
     }
 }
@@ -89,7 +89,7 @@ pub struct ConnectionState {
 )]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct ProjectLayout {
+pub struct PanelLayout {
     /// Navigation sidebar width, in pixels.
     pub primary_sidebar_width: f32,
     /// Inspector sidebar width, in pixels.
@@ -106,7 +106,7 @@ pub struct ProjectLayout {
     pub table_low_at_top: bool,
 }
 
-impl ProjectLayout {
+impl PanelLayout {
     /// Width of the navigation sidebar, in pixels, for a fresh project.
     pub const DEFAULT_PRIMARY_SIDEBAR_WIDTH: f32 = 240.;
     /// Width of the inspector sidebar, in pixels, for a fresh project.
@@ -115,7 +115,7 @@ impl ProjectLayout {
     pub const DEFAULT_BOTTOM_PANEL_HEIGHT: f32 = 180.;
 }
 
-impl Default for ProjectLayout {
+impl Default for PanelLayout {
     fn default() -> Self {
         Self {
             primary_sidebar_width: Self::DEFAULT_PRIMARY_SIDEBAR_WIDTH,

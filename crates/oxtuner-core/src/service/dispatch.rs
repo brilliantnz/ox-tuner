@@ -718,11 +718,11 @@ pub(super) fn handle(
             }
             Outcome::Continue
         }
-        CommandRequest::SetProjectLayout { layout } => {
+        CommandRequest::SetPanelLayout { layout } => {
             let mut stored = false;
 
             if let Session::Project(project) = session {
-                match project.set_layout(layout) {
+                match project.set_panel_layout(layout) {
                     Ok(()) => stored = true,
                     Err(error) => {
                         // The layout is a convenience next to the tune, so a
@@ -731,13 +731,13 @@ pub(super) fn handle(
                             %op,
                             error_kind = error.kind(),
                             %error,
-                            "the project layout could not be persisted"
+                            "the panel layout could not be persisted"
                         );
                     }
                 }
             }
 
-            send(events, Event::ProjectLayoutSaved { op, stored });
+            send(events, Event::PanelLayoutSaved { op, stored });
             Outcome::Continue
         }
         CommandRequest::SaveTune => {

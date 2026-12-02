@@ -101,7 +101,7 @@ pub(super) fn create(model: &SharedInputs, parent: &Path, name: &str, cx: &mut A
             .global::<AppState>()
             .session_document()
             .layout
-            .to_project_layout(),
+            .to_panel_layout(),
         write_stamp: None,
     };
 

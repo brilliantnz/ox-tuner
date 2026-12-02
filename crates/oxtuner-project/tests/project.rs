@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use oxtuner_project::hash::{hex, sha256};
 use oxtuner_project::{
-    ConnectionSeed, CreateRequest, IssueKind, Project, ProjectError, ProjectFile, ProjectLayout,
+    ConnectionSeed, CreateRequest, IssueKind, PanelLayout, Project, ProjectError, ProjectFile,
     TUNE_FILE, WritePolicy, inspect_definition,
 };
 use uuid::Uuid;
@@ -189,7 +189,7 @@ fn open_edit_save_reopen_round_trips_every_value_shape() {
     let dir = project_dir("round-trip");
     let mut project = Project::open(dir.path()).expect("the project opens");
 
-    assert!(project.is_in_project());
+    assert!(project.is_folder());
     assert!(!project.is_read_only(), "{:?}", project.report().blockers);
     assert!(
         project.report().warnings.is_empty(),
@@ -242,7 +242,7 @@ fn a_snapshot_renders_the_working_image_without_touching_the_tune() {
         .set_cell_user("table", 1, 1, 42.0)
         .expect("known");
 
-    let bytes = project.snapshot_msq().expect("the snapshot renders");
+    let bytes = project.export_msq_bytes().expect("the snapshot renders");
     assert_eq!(read_tune(&dir), before, "the project file is untouched");
 
     let snapshot = dir.path().join("snapshot.msq");
@@ -290,7 +290,7 @@ iacMin = scalar, U08, 1, "%", {idleRes}, 0.0, 0.0, 100, 0
         .expect("a resolved value is editable");
 
     let bytes = project
-        .snapshot_msq()
+        .export_msq_bytes()
         .expect("one unresolved expression must not block the snapshot");
     let text = String::from_utf8(bytes).expect("the snapshot is UTF-8");
     assert!(
@@ -590,7 +590,7 @@ fn a_standalone_tune_uses_its_settings_snapshot_and_has_no_sidecar() {
     let definition_path = dir.path().join("standalone.ini");
     let mut project =
         Project::open_standalone(&tune_path, &definition_path).expect("the tune opens");
-    assert!(!project.is_in_project());
+    assert!(!project.is_folder());
     assert!(project.settings().is_active("CELSIUS"));
     assert!(!project.is_read_only(), "{:?}", project.report().blockers);
     assert_close(project.tune().scalar_user("tempUnits").unwrap(), 1.0);
@@ -1299,7 +1299,7 @@ rpmhigh = scalar, U16, 0, "rpm", 1, 0, 0, 20000, 0
         expected_signature: Some("speeduino 202501".to_owned()),
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     let project = Project::create(&request).expect("creation succeeds");
@@ -1366,12 +1366,12 @@ rowWise = array, U08, 0, [4x1], "", 1, 0, 0, 255, 0
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     let project = Project::prepare(&request)
         .expect("a one-row table is a legal shape")
-        .create(None, WritePolicy::Full, None)
+        .create(None, WritePolicy::ControllerImage, None)
         .expect("creation succeeds");
 
     let tune = fs::read_to_string(project.tune_path()).expect("the tune is readable");
@@ -1424,7 +1424,7 @@ fahrenheit_value = scalar, U08, 1, "", 1, 0, 0, 255, 0
             port: "COM6".to_owned(),
             baud: 115_200,
         }),
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: Some("Sun Nov 22 06:46:58 UTC 2026".to_owned()),
     };
     let project = Project::create(&request).expect("creation succeeds");
@@ -1521,7 +1521,7 @@ value = scalar, U08, 0, "", 1, 0, 0, 255, 0
             expected_signature: None,
             settings: Vec::new(),
             connection: None,
-            layout: ProjectLayout::default(),
+            layout: PanelLayout::default(),
             write_stamp: None,
         };
         let project = Project::create(&request).expect("creation succeeds");
@@ -1566,7 +1566,7 @@ value = scalar, U08, 0, "", 1, 0, 0, 255, 0
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     let project = Project::create(&request).expect("creation succeeds");
@@ -1611,12 +1611,16 @@ value = scalar, U08, 0, "", 1, 0, 0, 255, 0
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     let project = Project::prepare(&request)
         .expect("the request prepares")
-        .create(None, WritePolicy::Full, Some("Speeduino 2025.01.7"))
+        .create(
+            None,
+            WritePolicy::ControllerImage,
+            Some("Speeduino 2025.01.7"),
+        )
         .expect("creation succeeds");
     let root = project.root().to_path_buf();
     drop(project);
@@ -1662,7 +1666,7 @@ defaultValue = axis, 10 20 30
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     let project = Project::create(&request).expect("creation succeeds");
@@ -1701,7 +1705,7 @@ rawValue = axis, 1 2 3
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     let project = Project::create(&request).expect("creation succeeds");
@@ -1739,7 +1743,7 @@ afrTable = array, U08, lastOffset, [16x16], "AFR", 0.1, 0.0, 7, 25.5, 1
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     let project = Project::create(&request).expect("two views of one region share one default");
@@ -1936,12 +1940,12 @@ belowMin = scalar, U08, 4, "", 1, 0, 100, 255, 0
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     let project = Project::prepare(&request)
         .expect("the request prepares")
-        .create(Some(&seed), WritePolicy::Full, None)
+        .create(Some(&seed), WritePolicy::ControllerImage, None)
         .expect("creation succeeds");
 
     let tune = fs::read_to_string(project.tune_path()).expect("the tune is readable");
@@ -2282,7 +2286,7 @@ defaultValue = p, 7.25
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     let project = Project::create(&request).expect("creation succeeds");
@@ -2555,7 +2559,7 @@ reqFuel = scalar, U08, 0, "ms", 0.1, 0, 0, 25.5, 1
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     let project = Project::create(&request).expect("creation succeeds");
@@ -2587,7 +2591,7 @@ fn creating_a_project_refuses_a_folder_that_already_exists() {
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     assert!(matches!(
@@ -2613,7 +2617,7 @@ fn creating_a_project_refuses_an_empty_folder_that_already_exists() {
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     assert!(matches!(
@@ -2641,7 +2645,7 @@ fn creating_a_project_refuses_a_file_that_holds_the_name() {
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     assert!(matches!(
@@ -2665,7 +2669,7 @@ fn creating_a_project_refuses_an_unusable_name() {
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     assert!(matches!(
@@ -2685,7 +2689,7 @@ fn creating_a_project_checks_the_detected_signature() {
         expected_signature: Some("other 9999".to_owned()),
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     assert!(matches!(
@@ -2709,7 +2713,7 @@ fn creating_a_project_refuses_a_definition_that_is_not_ini() {
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
 
@@ -2730,7 +2734,7 @@ fn creating_a_project_refuses_an_unreadable_definition() {
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     assert!(matches!(
@@ -2832,7 +2836,7 @@ fn creating_a_project_copies_resolved_includes_into_inc() {
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
 
@@ -2861,7 +2865,7 @@ fn creating_a_project_resolves_includes_from_the_picked_inc_folder() {
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
 
@@ -2902,7 +2906,7 @@ page = 1
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
 
@@ -2952,7 +2956,7 @@ page = 1
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
 
@@ -3000,7 +3004,7 @@ page = 1
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
 
@@ -3076,7 +3080,7 @@ page = 1
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     let error = Project::create(&request).expect_err("the name cannot be resolved");
@@ -3097,7 +3101,7 @@ fn the_layout_section_is_per_project_and_survives_a_reopen() {
     let mut project = Project::open(dir.path()).expect("the project opens");
     assert!(project.state().layout.primary_sidebar_visible);
 
-    let layout = ProjectLayout {
+    let layout = PanelLayout {
         primary_sidebar_width: 300.0,
         secondary_sidebar_width: 200.0,
         bottom_panel_height: 260.0,
@@ -3107,7 +3111,7 @@ fn the_layout_section_is_per_project_and_survives_a_reopen() {
         table_low_at_top: true,
     };
     project
-        .set_layout(layout.clone())
+        .set_panel_layout(layout.clone())
         .expect("the layout persists");
     drop(project);
 
@@ -3146,7 +3150,7 @@ fn a_project_created_from_the_reference_definition_opens_clean() {
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     let project = Project::create(&request).expect("creation succeeds");
@@ -3182,7 +3186,7 @@ fn a_project_created_from_the_reference_definition_opens_clean() {
     assert!(!reopened.is_read_only(), "{:?}", reopened.report().blockers);
     assert_eq!(
         reopened
-            .snapshot_msq()
+            .export_msq_bytes()
             .expect("the working image serializes"),
         tune,
         "a created tune must read back as the file it was written from"
@@ -3223,7 +3227,7 @@ settingOption = pressure_bar, "BAR"
         expected_signature: None,
         settings: vec!["pressure_bar".to_owned()],
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     let project = Project::create(&request).expect("creation succeeds");
@@ -3264,7 +3268,7 @@ fn creation_remembers_the_connection_the_wizard_picked() {
             port: "/dev/cu.test".to_owned(),
             baud: 57_600,
         }),
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     Project::create(&request).expect("creation succeeds");
@@ -3288,7 +3292,7 @@ fn creation_without_a_baud_keeps_the_definition_rate() {
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     let project = Project::create(&request).expect("creation succeeds");
@@ -3405,7 +3409,7 @@ value = scalar, U08, 0, "", 1, 0, 0, 255, 0
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
 
@@ -3417,7 +3421,7 @@ value = scalar, U08, 0, "", 1, 0, 0, 255, 0
     );
 
     let project = prepared
-        .create(None, WritePolicy::Full, None)
+        .create(None, WritePolicy::ControllerImage, None)
         .expect("creation succeeds");
 
     let shared = project.shared_definition();

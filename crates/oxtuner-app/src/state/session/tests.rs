@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn forget_sent_layout_clears_the_record() {
     SENT_LAYOUT.with(|last| {
-        *last.borrow_mut() = Some((PathBuf::from("/project"), ProjectLayout::default()));
+        *last.borrow_mut() = Some((PathBuf::from("/project"), PanelLayout::default()));
     });
 
     forget_sent_layout();
@@ -107,11 +107,11 @@ fn a_file_without_a_schema_version_is_migrated() {
     assert_eq!(data.last_project, Some(PathBuf::from("/projects/roadster")));
     assert_eq!(
         data.layout.primary_sidebar_width,
-        ProjectLayout::DEFAULT_PRIMARY_SIDEBAR_WIDTH
+        PanelLayout::DEFAULT_PRIMARY_SIDEBAR_WIDTH
     );
     assert_eq!(
         data.layout.secondary_sidebar_width,
-        ProjectLayout::DEFAULT_SECONDARY_SIDEBAR_WIDTH
+        PanelLayout::DEFAULT_SECONDARY_SIDEBAR_WIDTH
     );
     // Panels are open by default; a file that predates them must not open a
     // window with everything hidden.
@@ -162,7 +162,7 @@ fn dragging_the_primary_handle_records_the_navigation_width() {
     // The editor absorbs the rest; it is never stored.
     assert_eq!(
         layout.bottom_panel_height,
-        ProjectLayout::DEFAULT_BOTTOM_PANEL_HEIGHT
+        PanelLayout::DEFAULT_BOTTOM_PANEL_HEIGHT
     );
 }
 
@@ -175,7 +175,7 @@ fn dragging_the_secondary_handle_records_the_inspector_width() {
     assert_eq!(layout.secondary_sidebar_width, 320.);
     assert_eq!(
         layout.primary_sidebar_width,
-        ProjectLayout::DEFAULT_PRIMARY_SIDEBAR_WIDTH
+        PanelLayout::DEFAULT_PRIMARY_SIDEBAR_WIDTH
     );
 }
 
@@ -393,7 +393,7 @@ fn a_layout_round_trips_through_the_project_state() {
     };
 
     let mut restored = LayoutState::default();
-    restored.apply_project_layout(&layout.to_project_layout());
+    restored.apply_panel_layout(&layout.to_panel_layout());
 
     assert_eq!(restored, layout);
 }

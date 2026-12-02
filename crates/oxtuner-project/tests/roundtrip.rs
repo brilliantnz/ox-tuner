@@ -10,9 +10,7 @@
 use std::sync::{Arc, OnceLock};
 
 use oxtuner_ini::{Definition, SettingsContext, parse_str};
-use oxtuner_project::{
-    CreateRequest, Msq, Project, ProjectLayout, WritePolicy, format_values, load,
-};
+use oxtuner_project::{CreateRequest, Msq, PanelLayout, Project, WritePolicy, format_values, load};
 use oxtuner_tune::{EntryShape, IniPage, Tune, TuneLayout, Values, VariableSpec, decode_page};
 use proptest::prelude::*;
 
@@ -182,11 +180,11 @@ proptest! {
     ///
     /// The definition is built so every declared page byte has a text form, the
     /// way a vendored definition does for the values it declares. Whatever the
-    /// controller reported, `create(Full)` followed by an open must read back
-    /// the same raw values, including a value above a range narrower than its
-    /// storage. A value the definition offers only as the hidden `"INVALID"`
-    /// label is not a tuning value: the reference writer leaves the entry out
-    /// and the definition's default applies on open.
+    /// controller reported, `create(ControllerImage)` followed by an open must
+    /// read back the same raw values, including a value above a range narrower
+    /// than its storage. A value the definition offers only as the hidden
+    /// `"INVALID"` label is not a tuning value: the reference writer leaves the
+    /// entry out and the definition's default applies on open.
     #[test]
     fn a_project_created_from_arbitrary_page_bytes_keeps_every_tuning_value(
         page1 in proptest::collection::vec(any::<u8>(), 16),
@@ -206,12 +204,12 @@ proptest! {
             expected_signature: None,
             settings: Vec::new(),
             connection: None,
-            layout: ProjectLayout::default(),
+            layout: PanelLayout::default(),
             write_stamp: None,
         };
         let project = Project::prepare(&request)
             .expect("the request prepares")
-            .create(Some(&seed), WritePolicy::Full, None)
+            .create(Some(&seed), WritePolicy::ControllerImage, None)
             .expect("the project is created");
         let root = project.root().to_path_buf();
         drop(project);
@@ -276,12 +274,12 @@ fn a_seeded_scaffold_omits_both_hidden_shapes() {
         expected_signature: None,
         settings: Vec::new(),
         connection: None,
-        layout: ProjectLayout::default(),
+        layout: PanelLayout::default(),
         write_stamp: None,
     };
     let project = Project::prepare(&request)
         .expect("the request prepares")
-        .create(Some(&seed), WritePolicy::Full, None)
+        .create(Some(&seed), WritePolicy::ControllerImage, None)
         .expect("the project is created");
     let root = project.root().to_path_buf();
     drop(project);

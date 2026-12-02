@@ -40,7 +40,7 @@ use std::path::PathBuf;
 #[cfg(test)]
 use gpui_kit::{Bounds, point, px, size};
 #[cfg(test)]
-use oxtuner_core::ProjectLayout;
+use oxtuner_core::PanelLayout;
 
 #[cfg(test)]
 use crate::constants::{MAIN_WINDOW_MIN_HEIGHT, MAIN_WINDOW_MIN_WIDTH};
