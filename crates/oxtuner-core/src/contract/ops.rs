@@ -517,8 +517,8 @@ pub enum ProjectCommand {
     /// Write changed values back to the tune file.
     Save,
     /// Replace the project's panel layout in its state file.
-    SetLayout {
-        /// The layout to store.
+    SetPanelLayout {
+        /// The panel layout to store.
         layout: PanelLayout,
     },
     /// List the project snapshots, oldest first.
@@ -742,7 +742,7 @@ impl CoreCommand {
             Self::Project(ProjectCommand::Create { .. }) => "create-project",
             Self::Project(ProjectCommand::CreateFromEcu { .. }) => "create-project-from-ecu",
             Self::Project(ProjectCommand::Save) => "save-tune",
-            Self::Project(ProjectCommand::SetLayout { .. }) => "set-project-layout",
+            Self::Project(ProjectCommand::SetPanelLayout { .. }) => "set-panel-layout",
             Self::Project(ProjectCommand::ListSnapshots) => "list-snapshots",
             Self::Tune(TuneCommand::ReadTable { .. }) => "read-table",
             Self::Tune(TuneCommand::ReadDialog { .. }) => "read-dialog",
@@ -802,7 +802,7 @@ impl From<CoreCommand> for CommandRequest {
                 Self::CreateProjectFromEcu { request, link }
             }
             CoreCommand::Project(ProjectCommand::Save) => Self::SaveTune,
-            CoreCommand::Project(ProjectCommand::SetLayout { layout }) => {
+            CoreCommand::Project(ProjectCommand::SetPanelLayout { layout }) => {
                 Self::SetPanelLayout { layout }
             }
             CoreCommand::Project(ProjectCommand::ListSnapshots) => Self::ListSnapshots,

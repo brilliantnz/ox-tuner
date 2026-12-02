@@ -10,18 +10,15 @@
 //!
 //! # Layers
 //!
-//! ```text
-//! Definition (oxtuner-ini)
-//!     │  TuneLayout::build         one frozen entry per constant / PC variable
-//!     ▼
-//!   TuneLayout ──▶ Tune              raw values + edit timestamps
-//!     │          │
-//!     │          ├── TuneDiff    what changed, how many cells, per page
-//!     │          ▼
-//!     └──▶ TuneImages           baseline · working · ecu.ram · ecu.flash
-//!                │
-//!                ├── CellMark  per cell / page / tune, ADR-0010 truth table
-//!                └── StateTable one pass, O(1) cell lookup for the grid
+//! ```mermaid
+//! flowchart TD
+//!   D["Definition (oxtuner-ini)"] -->|"TuneLayout::build: one frozen entry per constant / PC variable"| L["TuneLayout"]
+//!   L --> T["Tune — raw values + edit timestamps"]
+//!   L --> I
+//!   T --> DF["TuneDiff — what changed, how many cells, per page"]
+//!   T --> I["TuneImages — baseline · working · ecu.ram · ecu.flash"]
+//!   I --> C["CellMark — per cell / page / tune, ADR-0010 truth table"]
+//!   I --> S["StateTable — one pass, O(1) cell lookup for the grid"]
 //! ```
 //!
 //! # Value units
