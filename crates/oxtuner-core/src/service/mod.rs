@@ -27,7 +27,7 @@ use oxtuner_datalog::{LogColumn, LogStatus, Logger};
 use oxtuner_ini::{CommandTemplate as IniCommandTemplate, Definition};
 use oxtuner_project::{DefinitionSource, Project};
 use oxtuner_protocol::{BehaviorKind, LinkMode};
-use oxtuner_tune::{IniPage, Tune, TuneDiff, TuneStatus, ValueConflict, decode_page, patch_page};
+use oxtuner_tune::{IniPage, Tune, TuneDiff, TuneHealth, ValueConflict, decode_page, patch_page};
 
 use crate::contract::{
     AxisEdit, BurnReport, CellEdit, CommandRequest, ConflictResolution, ConnectionView,
@@ -687,7 +687,7 @@ impl Session {
     }
 
     /// The derived write state, when a project is open.
-    fn tune_status(&self) -> Option<TuneStatus> {
+    fn tune_status(&self) -> Option<TuneHealth> {
         self.project().map(|project| project.images().status())
     }
 

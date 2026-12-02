@@ -12,7 +12,7 @@ mod conflict;
 mod state;
 
 pub use conflict::{CellValue, Conflict, conflict_names};
-pub use state::{CellState, PageState, StateTable, TuneStatus};
+pub use state::{CellMark, PageState, StateTable, TuneHealth};
 
 use conflict::{cell_position, cell_value, diff_writable_values};
 use state::aggregate;
@@ -70,7 +70,7 @@ impl TuneImages {
     /// Creates images from a freshly loaded tune: baseline == working, no ECU
     /// images yet.
     pub fn from_working(working: Tune) -> Self {
-        let baseline = working.snapshot();
+        let baseline = working.fork_values();
         let layout = Arc::clone(working.layout());
         Self {
             layout,
@@ -149,13 +149,9 @@ impl TuneImages {
     ///
     /// Returns [`TuneError::LayoutMismatch`] when the image uses another
     /// layout.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "taking the image by value lets a read-back hand it over without a clone"
-    )]
     pub fn set_ecu_ram(&mut self, ram: Tune) -> Result<(), TuneError> {
         self.check_layout(&ram)?;
-        self.ecu_ram = Some(ram.snapshot());
+        self.ecu_ram = Some(ram.into_fork_values());
         self.ecu_unknown = false;
         Ok(())
     }
@@ -166,13 +162,9 @@ impl TuneImages {
     ///
     /// Returns [`TuneError::LayoutMismatch`] when the image uses another
     /// layout.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "taking the image by value lets a read-back hand it over without a clone"
-    )]
     pub fn set_ecu_flash(&mut self, flash: Tune) -> Result<(), TuneError> {
         self.check_layout(&flash)?;
-        self.ecu_flash = Some(flash.snapshot());
+        self.ecu_flash = Some(flash.into_fork_values());
         Ok(())
     }
 
@@ -211,14 +203,8 @@ impl TuneImages {
     ///
     /// Returns [`TuneError::LayoutMismatch`] when the image uses another
     /// layout.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "taking the image by value lets the read hand it over without a clone"
-    )]
     pub fn reconcile_read(&mut self, ram: Tune) -> Result<Vec<Conflict>, TuneError> {
         self.check_layout(&ram)?;
-        self.ecu_ram = Some(ram.snapshot());
-        self.ecu_unknown = false;
         // A complete read observes every cell, so it is the verified read-back
         // a failed write waits for.
         self.overlays
@@ -287,6 +273,12 @@ impl TuneImages {
                 });
             }
         }
+
+        // Consume the read image here instead of forking it: the caller already
+        // handed over an owned tune, and nothing after the comparisons reads
+        // `ecu_ram` or `ecu_unknown`.
+        self.ecu_ram = Some(ram.into_fork_values());
+        self.ecu_unknown = false;
         Ok(conflicts)
     }
 
@@ -444,7 +436,7 @@ impl TuneImages {
         // chosen tune. An untouched difference stays an open question: saving
         // a different variable is not a decision about it.
         let saved = diff_values(&self.layout, self.baseline.values(), self.working.values());
-        self.baseline = self.working.snapshot();
+        self.baseline = self.working.fork_values();
 
         let Some(ram) = self.ecu_ram.clone() else {
             return;
@@ -578,7 +570,7 @@ impl TuneImages {
 
     /// Discards every local edit.
     pub fn revert_to_baseline(&mut self) {
-        self.working = self.baseline.snapshot();
+        self.working = self.baseline.fork_values();
         self.clear_resolutions();
     }
 
@@ -592,12 +584,8 @@ impl TuneImages {
     ///
     /// Returns [`TuneError`] when the imported tune's values do not match this
     /// layout.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the caller hands the imported tune over; only its values are kept"
-    )]
-    pub fn import(&mut self, tune: Tune) -> Result<(), TuneError> {
-        self.working.adopt_values(&tune)?;
+    pub fn apply_import(&mut self, tune: &Tune) -> Result<(), TuneError> {
+        self.working.replace_values(tune)?;
         self.clear_resolutions();
         self.clear_write_failures();
         Ok(())
@@ -632,14 +620,14 @@ impl TuneImages {
 
         let base = encode_page(&self.layout, page, merged)?;
         let patched = patch_page(&self.layout, page, &base, tune, &views)?;
-        let mut decoded = merged.snapshot();
+        let mut decoded = merged.fork_values();
         decode_page(&self.layout, page, &patched, &mut decoded)?;
 
         // Every constant that shares bytes with one of those moves too: a
         // neighbour left behind would hold a value the patch just replaced and
         // would ask to be sent over it.
         let moved = self.layout.names_sharing_bytes_with(&views);
-        merged.adopt_named(&decoded, &moved)?;
+        merged.replace_named_values(&decoded, &moved)?;
 
         Ok(())
     }
@@ -703,12 +691,12 @@ impl TuneImages {
         let source = match source {
             Some(source) => source,
             None => source.insert({
-                let mut copy = merged.snapshot();
-                copy.adopt_values(tune)?;
+                let mut copy = merged.fork_values();
+                copy.replace_values(tune)?;
                 copy
             }),
         };
-        merged.adopt_named(source, &moved)?;
+        merged.replace_named_values(source, &moved)?;
 
         Ok(names)
     }
@@ -727,11 +715,15 @@ impl TuneImages {
     /// decoded, or when a value's shape does not fit the layout. A file that
     /// states two values the bytes they share cannot both carry is refused
     /// with [`TuneError::ConflictingValues`] before anything is merged.
-    pub fn import_applied(&mut self, tune: &Tune, applied: &[String]) -> Result<(), TuneError> {
+    pub fn apply_import_applied(
+        &mut self,
+        tune: &Tune,
+        applied: &[String],
+    ) -> Result<(), TuneError> {
         // The merge lands in a copy: a page that fails halfway must leave the
         // working image exactly as it was, like the whole-image import does.
-        let before = self.working.snapshot();
-        let mut merged = self.working.snapshot();
+        let before = self.working.fork_values();
+        let mut merged = self.working.fork_values();
         // Only the variables this file actually moved lose their decision; a
         // difference it never touched is still the user's to resolve.
         let mut resolved: Vec<String> = Vec::new();
@@ -804,7 +796,7 @@ impl TuneImages {
             // Decode into a scratch that already holds the image: a value the
             // file did not mention, or one the codec refuses, keeps its value
             // instead of falling to zero.
-            let mut decoded = merged.snapshot();
+            let mut decoded = merged.fork_values();
             decode_page(&self.layout, page, &patched, &mut decoded)?;
 
             // The values the file carried, the owners whose bytes a view wrote,
@@ -829,7 +821,7 @@ impl TuneImages {
                 }
             }
 
-            merged.adopt_named(&decoded, &moved)?;
+            merged.replace_named_values(&decoded, &moved)?;
             resolved.extend(moved.iter().map(|name| (*name).to_owned()));
         }
 
@@ -859,7 +851,7 @@ impl TuneImages {
             resolved.push(spec.name.clone());
         }
 
-        self.working.adopt_values(&merged)?;
+        self.working.replace_values(&merged)?;
         // The imported values are new; a decision about a value the merge
         // changed does not carry over. A difference it did not touch still
         // stands, even when the file named the variable.
@@ -910,26 +902,21 @@ impl TuneImages {
     /// # Errors
     ///
     /// Returns [`TuneError`] when the variable or cell does not exist.
-    pub fn cell_state(
-        &self,
-        name: &str,
-        row: usize,
-        column: usize,
-    ) -> Result<CellState, TuneError> {
+    pub fn cell_state(&self, name: &str, row: usize, column: usize) -> Result<CellMark, TuneError> {
         let (variable, index) = self.cell(name, row, column)?;
         Ok(self.state_at(variable, index))
     }
 
     /// Derived state of a whole page.
-    pub fn page_state(&self, page: IniPage) -> Option<CellState> {
+    pub fn page_state(&self, page: IniPage) -> Option<CellMark> {
         let page = self.layout.page(page)?;
         Some(self.state_of_page(page))
     }
 
     /// Derived state of the whole tune.
-    pub fn overall_state(&self) -> CellState {
+    pub fn overall_state(&self) -> CellMark {
         if self.layout.pages().is_empty() {
-            return CellState::NotApplicable;
+            return CellMark::NotApplicable;
         }
         let states = self
             .layout
@@ -971,7 +958,7 @@ impl TuneImages {
     }
 
     /// The status bar's summary.
-    pub fn status(&self) -> TuneStatus {
+    pub fn status(&self) -> TuneHealth {
         let unsaved = diff_values(&self.layout, self.baseline.values(), self.working.values());
         let pending_write = match &self.ecu_ram {
             Some(ram) => diff_writable_values(&self.layout, ram.values(), self.working.values()),
@@ -989,7 +976,7 @@ impl TuneImages {
             .filter(|key| self.conflict_is_live(key.variable, key.index))
             .count();
 
-        TuneStatus {
+        TuneHealth {
             state: self.overall_state(),
             unsaved,
             pending_write,
@@ -1047,19 +1034,19 @@ impl TuneImages {
         Ok((variable, index))
     }
 
-    pub(super) fn state_at(&self, variable: usize, index: usize) -> CellState {
+    pub(super) fn state_at(&self, variable: usize, index: usize) -> CellMark {
         let Some(spec) = self.layout.variables().get(variable) else {
-            return CellState::Unknown;
+            return CellMark::Unknown;
         };
         if spec.owner == Owner::Pc {
-            return CellState::NotApplicable;
+            return CellMark::NotApplicable;
         }
 
         // A view has no state of its own: the element its bytes carry is the
         // cell the user must look at.
         if let Some(owner) = self.layout.alias_owner_at(variable) {
             let Some(owner_spec) = self.layout.variables().get(owner) else {
-                return CellState::Unknown;
+                return CellMark::Unknown;
             };
             let width = usize::try_from(owner_spec.data_type.size()).unwrap_or(0);
             let offset = spec
@@ -1069,7 +1056,7 @@ impl TuneImages {
 
             return match offset.and_then(|offset| offset.checked_div(u32::try_from(width).ok()?)) {
                 Some(mapped) => self.state_at(owner, usize::try_from(mapped).unwrap_or(0)),
-                None => CellState::Unknown,
+                None => CellMark::Unknown,
             };
         }
 
@@ -1081,25 +1068,25 @@ impl TuneImages {
             || spec.translate.is_none()
             || !spec.bit_field_round_trips()
         {
-            return CellState::NotApplicable;
+            return CellMark::NotApplicable;
         }
 
         if self.overlays.get(&CellRef { variable, index }) == Some(&Overlay::WriteFailed) {
-            return CellState::WriteFailed;
+            return CellMark::WriteFailed;
         }
         if self.ecu_unknown {
-            return CellState::Unknown;
+            return CellMark::Unknown;
         }
 
         let working = &self.working.values()[variable];
         let Some(ram) = &self.ecu_ram else {
-            return CellState::Unknown;
+            return CellMark::Unknown;
         };
         let ram = &ram.values()[variable];
         let equal = Self::same_sent_value(spec, working, ram, index);
 
         if self.overlays.get(&CellRef { variable, index }) == Some(&Overlay::Conflict) && !equal {
-            return CellState::Conflict;
+            return CellMark::Conflict;
         }
 
         if equal {
@@ -1107,19 +1094,19 @@ impl TuneImages {
                 Self::same_sent_value(spec, working, &flash.values()[variable], index)
             });
             return if burned {
-                CellState::Synced
+                CellMark::Synced
             } else {
-                CellState::InRam
+                CellMark::InRam
             };
         }
 
         // The working value is not in ECU RAM. Whether it was edited just now
         // or saved earlier does not matter: it is an unsent change, and only
         // the read that found an undecided difference marks a conflict.
-        CellState::LocalDirty
+        CellMark::LocalDirty
     }
 
-    pub(super) fn state_of_page(&self, page: &crate::PageLayout) -> CellState {
+    pub(super) fn state_of_page(&self, page: &crate::PageLayout) -> CellMark {
         let states = page.variables.iter().flat_map(|variable| {
             let spec = &self.layout.variables()[*variable];
             (0..spec.element_count()).map(move |index| self.state_at(*variable, index))

@@ -298,7 +298,7 @@ fn reconcile_pages(
             // Decode into a scratch that already holds the tune: a page also
             // carries values the file did not write, and a value the codec
             // refuses keeps what the tune held instead of falling to zero.
-            let mut decoded = tune.snapshot();
+            let mut decoded = tune.fork_values();
             oxtuner_tune::decode_page(layout, page.page, &patched, &mut decoded)?;
 
             // The values the file wrote, the owners whose bytes a view wrote,
@@ -323,7 +323,7 @@ fn reconcile_pages(
                 }
             }
 
-            tune.adopt_named(&decoded, &moved)
+            tune.replace_named_values(&decoded, &moved)
         })();
 
         if let Err(error) = outcome {
@@ -1310,7 +1310,7 @@ mod tests {
     use std::sync::OnceLock;
 
     use oxtuner_ini::{SettingsContext, parse_str};
-    use oxtuner_tune::{CellState, TuneImages};
+    use oxtuner_tune::{CellMark, TuneImages};
 
     use super::*;
 
@@ -2623,7 +2623,7 @@ gapped = bits, U08, 0, [0:2], "INVALID", "One", "INVALID", "Three"
     fn a_loaded_tune_is_the_new_baseline_and_has_no_ecu_state() {
         let loaded = loaded();
         let images = TuneImages::from_working(loaded.tune);
-        assert_eq!(images.overall_state(), CellState::Unknown);
+        assert_eq!(images.overall_state(), CellMark::Unknown);
         assert!(images.status().unsaved.is_empty());
     }
 

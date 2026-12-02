@@ -908,7 +908,7 @@ impl Msq {
             let layout = crate::load::layout_for_tune(definition, &tune);
             let mut resolved = Tune::new(layout);
             resolved
-                .adopt_values(&tune)
+                .replace_values(&tune)
                 .map_err(|error| MsqError::SeedRejected {
                     reason: error.to_string(),
                 })?;
@@ -918,7 +918,7 @@ impl Msq {
         // itself about what those bytes should hold. A new project must not be
         // born with a pair no write would carry, so the defaults are settled
         // through the page image before any of them is written out.
-        tune.settle_shared_bytes()
+        tune.mirror_shared_bytes()
             .map_err(|error| MsqError::UnsettledDefaults {
                 reason: error.to_string(),
             })?;
@@ -1792,7 +1792,7 @@ fn documented_flags(setting: &Element) -> Vec<(String, bool)> {
         if text.is_empty() {
             continue;
         }
-        let (flag, state) = flags::state(text);
+        let (flag, state) = flags::active(text);
         let key = flag.to_ascii_lowercase();
         if flags_documented.iter().any(|(seen, _)| *seen == key) {
             continue;
@@ -2911,18 +2911,18 @@ rpmhigh = scalar, U16, 0, "rpm", 1, 0, 0, 20000, 0
     #[test]
     fn a_setting_name_maps_to_its_flag() {
         assert_eq!(
-            flags::state("enablehardware_test_OFF"),
+            flags::active("enablehardware_test_OFF"),
             ("enablehardware_test".to_owned(), false)
         );
         assert_eq!(
-            flags::state("enablehardware_test_Off"),
+            flags::active("enablehardware_test_Off"),
             ("enablehardware_test".to_owned(), false),
             "a mixed-case suffix must read the same as the canonical one"
         );
         assert_eq!(
-            flags::state("enablehardware_test_ON"),
+            flags::active("enablehardware_test_ON"),
             ("enablehardware_test".to_owned(), true)
         );
-        assert_eq!(flags::state("CELSIUS"), ("CELSIUS".to_owned(), true));
+        assert_eq!(flags::active("CELSIUS"), ("CELSIUS".to_owned(), true));
     }
 }

@@ -147,7 +147,7 @@ fn the_project_choice_leaves_the_file_ram_and_flash_on_the_same_tune() {
     assert!(report.verified);
     assert!(core.status().flash_known);
     assert_eq!(core.status().pending_burn.cells, 0);
-    assert_eq!(core.status().state, oxtuner_core::CellState::Synced);
+    assert_eq!(core.status().state, oxtuner_core::CellMark::Synced);
 
     assert_eq!(
         core.read_all().conflicts.len(),

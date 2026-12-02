@@ -86,7 +86,7 @@ data3 = bits, U08, 3, [0:7]
 
         // What TunerStudio writes: the array, none of its derived aliases.
         images
-            .import_applied(&imported, &["data".to_owned()])
+            .apply_import_applied(&imported, &["data".to_owned()])
             .expect("import");
 
         for index in 0..4 {
@@ -114,7 +114,7 @@ data3 = bits, U08, 3, [0:7]
         }
 
         images
-            .import_applied(
+            .apply_import_applied(
                 &imported,
                 &[
                     "data".to_owned(),
@@ -151,7 +151,7 @@ data3 = bits, U08, 3, [0:7]
             .expect("the view takes a value");
 
         images
-            .import_applied(&imported, &["data0".to_owned()])
+            .apply_import_applied(&imported, &["data0".to_owned()])
             .expect("import");
 
         assert_eq!(
@@ -184,12 +184,12 @@ data3 = bits, U08, 3, [0:7]
 
         assert_eq!(
             images.cell_state("data0", 0, 0).unwrap(),
-            CellState::Synced,
+            CellMark::Synced,
             "byte 0 did not change"
         );
         assert_eq!(
             images.cell_state("data1", 0, 0).unwrap(),
-            CellState::LocalDirty,
+            CellMark::LocalDirty,
             "byte 1 is the view's element"
         );
     }
@@ -244,7 +244,7 @@ straddle = array, U08, 2, [4], "", 1, 0, 0, 255, 0
         }
 
         images
-            .import_applied(&imported, &["wide".to_owned(), "straddle".to_owned()])
+            .apply_import_applied(&imported, &["wide".to_owned(), "straddle".to_owned()])
             .expect("import");
 
         assert_eq!(
@@ -285,7 +285,7 @@ straddle = array, U08, 2, [4], "", 1, 0, 0, 255, 0
             .set_image_raw("wide", 0, 1.0)
             .expect("the owner takes a value");
 
-        images.import_applied(&imported, &[]).expect("import");
+        images.apply_import_applied(&imported, &[]).expect("import");
 
         assert_eq!(
             images.working().raw_at("wide0", 0).unwrap(),
@@ -308,7 +308,7 @@ straddle = array, U08, 2, [4], "", 1, 0, 0, 255, 0
             .expect("the view takes a value");
 
         images
-            .import_applied(&imported, &["wide0".to_owned()])
+            .apply_import_applied(&imported, &["wide0".to_owned()])
             .expect("import");
 
         assert_eq!(images.working().raw_at("wide0", 0).unwrap(), 9.0);
@@ -366,7 +366,7 @@ second = scalar, U08, 0, "", 1, 0, 0, 255, 0
             .expect("the second takes a value");
 
         let error = images
-            .import_applied(&imported, &["first".to_owned(), "second".to_owned()])
+            .apply_import_applied(&imported, &["first".to_owned(), "second".to_owned()])
             .expect_err("one byte cannot carry both values");
 
         assert!(
@@ -390,7 +390,7 @@ second = scalar, U08, 0, "", 1, 0, 0, 255, 0
             .expect("the second takes a value");
 
         let _ = images
-            .import_applied(&imported, &["first".to_owned(), "second".to_owned()])
+            .apply_import_applied(&imported, &["first".to_owned(), "second".to_owned()])
             .expect_err("the import is refused");
 
         assert_eq!(
@@ -414,7 +414,7 @@ second = scalar, U08, 0, "", 1, 0, 0, 255, 0
             .expect("the second takes a value");
 
         images
-            .import_applied(&imported, &["first".to_owned(), "second".to_owned()])
+            .apply_import_applied(&imported, &["first".to_owned(), "second".to_owned()])
             .expect("the two values agree");
 
         assert_eq!(
@@ -458,7 +458,7 @@ second = scalar, U08, 0, "", 1, 0, 0, 255, 0
         }
 
         images
-            .import_applied(&imported, &["data".to_owned()])
+            .apply_import_applied(&imported, &["data".to_owned()])
             .expect("the import goes through");
 
         assert_eq!(
@@ -508,7 +508,7 @@ other = scalar, U08, 0, "", 1, 0, 0, 255, 0
             .expect("takes a value");
 
         images
-            .import_applied(&imported, &["other".to_owned()])
+            .apply_import_applied(&imported, &["other".to_owned()])
             .expect("the file names another page");
 
         assert_eq!(
@@ -549,7 +549,7 @@ other = scalar, U08, 0, "", 1, 0, 0, 255, 0
             .expect("a value to apply");
 
         images
-            .import_applied(&imported, &["inside".to_owned()])
+            .apply_import_applied(&imported, &["inside".to_owned()])
             .expect("import");
 
         assert_eq!(
@@ -580,7 +580,7 @@ other = scalar, U08, 0, "", 1, 0, 0, 255, 0
             .expect("the view takes a value");
 
         images
-            .import_applied(&imported, &["data0".to_owned()])
+            .apply_import_applied(&imported, &["data0".to_owned()])
             .expect("import");
 
         assert_eq!(
@@ -613,7 +613,7 @@ other = scalar, U08, 0, "", 1, 0, 0, 255, 0
             .expect("the view takes a value");
 
         images
-            .import_applied(&imported, &["data".to_owned(), "data0".to_owned()])
+            .apply_import_applied(&imported, &["data".to_owned(), "data0".to_owned()])
             .expect("import");
 
         assert_eq!(
@@ -639,12 +639,12 @@ other = scalar, U08, 0, "", 1, 0, 0, 255, 0
     #[test]
     fn without_an_ecu_read_everything_is_unknown() {
         let images = images();
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::Unknown);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::Unknown);
         assert_eq!(
             images.cell_state("pc", 0, 0).unwrap(),
-            CellState::NotApplicable
+            CellMark::NotApplicable
         );
-        assert_eq!(images.overall_state(), CellState::Unknown);
+        assert_eq!(images.overall_state(), CellMark::Unknown);
     }
 
     #[test]
@@ -653,8 +653,8 @@ other = scalar, U08, 0, "", 1, 0, 0, 255, 0
         images.set_ecu_ram(tune()).unwrap();
         images.set_ecu_flash(tune()).unwrap();
 
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::Synced);
-        assert_eq!(images.status().state, CellState::Synced);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::Synced);
+        assert_eq!(images.status().state, CellMark::Synced);
     }
 
     #[test]
@@ -664,7 +664,7 @@ other = scalar, U08, 0, "", 1, 0, 0, 255, 0
         images.set_ecu_flash(tune()).unwrap();
         images.working_mut().set_user("a", 42.0).unwrap();
 
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::LocalDirty);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::LocalDirty);
         assert_eq!(images.status().unsaved.cells, 1);
         assert_eq!(images.status().pending_write.cells, 1);
     }
@@ -680,17 +680,17 @@ other = scalar, U08, 0, "", 1, 0, 0, 255, 0
         ram.set_user("a", 42.0).unwrap();
         images.set_ecu_ram(ram.clone()).unwrap();
 
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::InRam);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::InRam);
         assert_eq!(images.status().pending_write.cells, 0);
         assert_eq!(images.status().pending_burn.cells, 1);
         assert!(images.status().flash_known);
 
         images.set_ecu_flash(ram).unwrap();
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::Synced);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::Synced);
 
         images.mark_flash_unknown();
         assert!(!images.status().flash_known);
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::InRam);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::InRam);
     }
 
     #[test]
@@ -718,15 +718,15 @@ other = scalar, U08, 0, "", 1, 0, 0, 255, 0
 
                     let expected = if working == ram {
                         if working == flash {
-                            CellState::Synced
+                            CellMark::Synced
                         } else {
-                            CellState::InRam
+                            CellMark::InRam
                         }
                     } else {
                         // A real difference from RAM is an unsent change; only
                         // a read that found no decision marks a conflict, and
                         // these images carry no overlays.
-                        CellState::LocalDirty
+                        CellMark::LocalDirty
                     };
                     assert_eq!(
                         images.cell_state("a", 0, 0).unwrap(),
@@ -743,7 +743,7 @@ other = scalar, U08, 0, "", 1, 0, 0, 255, 0
         let mut images = images();
         images.set_ecu_ram(tune()).unwrap();
 
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::InRam);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::InRam);
     }
 
     #[test]
@@ -753,11 +753,8 @@ other = scalar, U08, 0, "", 1, 0, 0, 255, 0
         images.mark_write_failed("a", 0, 0).unwrap();
         images.mark_unknown();
 
-        assert_eq!(
-            images.cell_state("a", 0, 0).unwrap(),
-            CellState::WriteFailed
-        );
-        assert_eq!(images.overall_state(), CellState::WriteFailed);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::WriteFailed);
+        assert_eq!(images.overall_state(), CellMark::WriteFailed);
     }
 
     #[test]
@@ -774,7 +771,7 @@ other = scalar, U08, 0, "", 1, 0, 0, 255, 0
         assert_eq!(conflicts[0].name, "a");
         assert_eq!(conflicts[0].working, CellValue::Number(0.0));
         assert_eq!(conflicts[0].ecu, CellValue::Number(9.0));
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::Conflict);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::Conflict);
         assert_eq!(
             images.status().conflicts,
             images.status().pending_write.cells,
@@ -784,7 +781,7 @@ other = scalar, U08, 0, "", 1, 0, 0, 255, 0
         images.clear_conflict("a", 0, 0).unwrap();
         assert_eq!(
             images.cell_state("a", 0, 0).unwrap(),
-            CellState::LocalDirty,
+            CellMark::LocalDirty,
             "without a conflict mark the difference is an unsent change"
         );
     }
@@ -847,14 +844,14 @@ f = scalar, F32, 0, \"\", 100.0, 0
         let mut ram = tune();
         ram.set_user("a", 9.0).unwrap();
         images.reconcile_read(ram).unwrap();
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::Conflict);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::Conflict);
 
         images.working_mut().set_user("a", 9.0).unwrap();
 
         assert_eq!(images.status().conflicts, 0);
         assert_eq!(images.status().pending_write.cells, 0);
         assert_eq!(images.conflicts().len(), 0);
-        assert_ne!(images.cell_state("a", 0, 0).unwrap(), CellState::Conflict);
+        assert_ne!(images.cell_state("a", 0, 0).unwrap(), CellMark::Conflict);
     }
 
     #[test]
@@ -867,10 +864,7 @@ f = scalar, F32, 0, \"\", 100.0, 0
         // write path did not observe.
         images.set_ecu_ram(tune()).unwrap();
 
-        assert_eq!(
-            images.cell_state("a", 0, 0).unwrap(),
-            CellState::WriteFailed
-        );
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::WriteFailed);
     }
 
     #[test]
@@ -882,10 +876,10 @@ f = scalar, F32, 0, \"\", 100.0, 0
 
         images.clear_write_failures_for(&["a".to_owned()]);
 
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::InRam);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::InRam);
         assert_eq!(
             images.cell_state("b", 0, 0).unwrap(),
-            CellState::WriteFailed,
+            CellMark::WriteFailed,
             "the page this write did not cover still failed"
         );
     }
@@ -895,14 +889,11 @@ f = scalar, F32, 0, \"\", 100.0, 0
         let mut images = images();
         images.set_ecu_ram(tune()).unwrap();
         images.mark_write_failed("a", 0, 0).unwrap();
-        assert_eq!(
-            images.cell_state("a", 0, 0).unwrap(),
-            CellState::WriteFailed
-        );
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::WriteFailed);
 
         images.reconcile_read(tune()).unwrap();
 
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::InRam);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::InRam);
     }
 
     #[test]
@@ -916,7 +907,7 @@ f = scalar, F32, 0, \"\", 100.0, 0
         let mut imported = Tune::new(Arc::clone(images.layout()));
         imported.set_user("a", 4.0).unwrap();
         images
-            .import_applied(&imported, &["a".to_owned()])
+            .apply_import_applied(&imported, &["a".to_owned()])
             .expect("import");
 
         let conflicts = images.reconcile_read(ram).unwrap();
@@ -986,7 +977,7 @@ runtime = array, U08, 4, [4], \"\", 1, 0, 0, 255, 0, noMsqSave
         assert_eq!(conflicts.len(), 0, "the file cannot carry the value");
         assert_eq!(
             images.cell_state("runtime", 0, 0).unwrap(),
-            CellState::NotApplicable
+            CellMark::NotApplicable
         );
         assert_eq!(images.status().conflicts, 0);
         assert_eq!(images.status().pending_write.cells, 0);
@@ -1041,7 +1032,7 @@ controllerPriority = owned
         let mut imported = Tune::new(Arc::clone(images.layout()));
         imported.set_user("a", 4.0).unwrap();
         images
-            .import_applied(&imported, &["a".to_owned()])
+            .apply_import_applied(&imported, &["a".to_owned()])
             .expect("import");
 
         let conflicts = images.reconcile_read(ram).unwrap();
@@ -1063,7 +1054,7 @@ controllerPriority = owned
         // The file names `b` but carries the value it already had.
         imported.set_user("b", 0.0).unwrap();
         images
-            .import_applied(&imported, &["a".to_owned(), "b".to_owned()])
+            .apply_import_applied(&imported, &["a".to_owned(), "b".to_owned()])
             .expect("import");
 
         let conflicts = images.reconcile_read(ram).unwrap();
@@ -1099,7 +1090,7 @@ scaled = scalar, U08, 0, \"\", {unknownExpression}, 0
         assert_eq!(conflicts.len(), 0, "the value has no file form");
         assert_eq!(
             images.cell_state("scaled", 0, 0).unwrap(),
-            CellState::NotApplicable
+            CellMark::NotApplicable
         );
         assert_eq!(images.status().pending_write.cells, 0);
     }
@@ -1116,14 +1107,14 @@ scaled = scalar, U08, 0, \"\", {unknownExpression}, 0
         images.keep_working();
 
         assert_eq!(images.conflicts().len(), 0, "the decision was recorded");
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::LocalDirty);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::LocalDirty);
         assert_eq!(images.status().pending_write.cells, 1);
 
         // The ECU still holds its value, but the user already decided: a later
         // read must not ask again.
         let conflicts = images.reconcile_read(ram).unwrap();
         assert_eq!(conflicts.len(), 0, "a decided cell is not a new conflict");
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::LocalDirty);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::LocalDirty);
     }
 
     #[test]
@@ -1137,7 +1128,7 @@ scaled = scalar, U08, 0, \"\", {unknownExpression}, 0
         images.reconcile_read(tune()).unwrap();
 
         assert_eq!(images.conflicts().len(), 0);
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::InRam);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::InRam);
     }
 
     #[test]
@@ -1187,7 +1178,7 @@ scaled = scalar, U08, 0, \"\", {unknownExpression}, 0
         );
         // The ECU's value still differs from the file, so the cell is an
         // unsent change rather than a conflict the user has to decide.
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::LocalDirty);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::LocalDirty);
     }
 
     #[test]
@@ -1272,7 +1263,7 @@ aView = scalar, U08, 0, \"\", 1, 0, 0, 5, 0
 
         assert_eq!(
             images.cell_state("a", 0, 0).unwrap(),
-            CellState::Conflict,
+            CellMark::Conflict,
             "a save with nothing to write is not a decision"
         );
     }
@@ -1286,11 +1277,11 @@ aView = scalar, U08, 0, \"\", 1, 0, 0, 5, 0
         images.commit_baseline();
 
         assert_eq!(images.status().unsaved.cells, 0);
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::LocalDirty);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::LocalDirty);
 
         let conflicts = images.reconcile_read(tune()).unwrap();
         assert_eq!(conflicts.len(), 0, "a saved value is not a new conflict");
-        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellState::LocalDirty);
+        assert_eq!(images.cell_state("a", 0, 0).unwrap(), CellMark::LocalDirty);
     }
 
     #[test]
@@ -1302,14 +1293,14 @@ aView = scalar, U08, 0, \"\", 1, 0, 0, 5, 0
 
         let table = StateTable::build(&images);
 
-        assert_eq!(table.cell("a", 0, 0).unwrap(), CellState::LocalDirty);
-        assert_eq!(table.cell("b", 0, 0).unwrap(), CellState::Synced);
-        assert_eq!(table.cell("pc", 0, 0).unwrap(), CellState::NotApplicable);
-        assert_eq!(table.count(CellState::LocalDirty), 1);
-        assert_eq!(table.overall(), CellState::LocalDirty);
+        assert_eq!(table.cell("a", 0, 0).unwrap(), CellMark::LocalDirty);
+        assert_eq!(table.cell("b", 0, 0).unwrap(), CellMark::Synced);
+        assert_eq!(table.cell("pc", 0, 0).unwrap(), CellMark::NotApplicable);
+        assert_eq!(table.count(CellMark::LocalDirty), 1);
+        assert_eq!(table.overall(), CellMark::LocalDirty);
         assert_eq!(
             table.page(IniPage::FIRST).unwrap().state,
-            CellState::LocalDirty
+            CellMark::LocalDirty
         );
         assert_eq!(table.page(IniPage::FIRST).unwrap().changed, 1);
         assert_eq!(table.page(IniPage::new(9).unwrap()), None);
@@ -1358,12 +1349,12 @@ note = string, ASCII, 8
         images.set_ecu_ram(ram.clone()).unwrap();
         images.set_ecu_flash(ram).unwrap();
 
-        assert_eq!(images.cell_state("note", 0, 0).unwrap(), CellState::Synced);
-        assert_eq!(images.page_state(IniPage::FIRST), Some(CellState::Synced));
+        assert_eq!(images.cell_state("note", 0, 0).unwrap(), CellMark::Synced);
+        assert_eq!(images.page_state(IniPage::FIRST), Some(CellMark::Synced));
 
         let table = StateTable::build(&images);
         assert_eq!(table.page(IniPage::FIRST).unwrap().cells, 2);
-        assert_eq!(table.count(CellState::Synced), 2);
+        assert_eq!(table.count(CellMark::Synced), 2);
 
         images.working_mut().set_text("note", "ABC").unwrap();
         let diff = TuneDiff::between(images.baseline(), images.working()).unwrap();

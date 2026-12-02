@@ -995,7 +995,7 @@ pub(super) fn commit_pages(
     match session {
         Session::Project(project) => {
             let layout = Arc::clone(project.layout());
-            let mut ram = project.tune().snapshot();
+            let mut ram = project.tune().fork_values();
             for read in pages {
                 let page = IniPage::new(read.page)
                     .ok_or_else(|| format!("page {} is not a valid page number", read.page))?;

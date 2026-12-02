@@ -21,7 +21,7 @@ use gpui_kit::{
     ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, TestAppContext, Window,
     WindowBounds, WindowOptions, div, point, px, size,
 };
-use oxtuner_core::{AxisView, CellEdit, CellState, CurveAxes, TableView};
+use oxtuner_core::{AxisView, CellEdit, CellMark, CurveAxes, TableView};
 
 use super::model::{CurveModel, CurvePoint, CurveSnapshot, curve_ticks, format_tick, tick_step};
 use super::{Curve, CurveEvent};
@@ -460,7 +460,7 @@ fn curve_table() -> TableView {
         digits: 0,
         units: "%".to_owned(),
         cells: vec![250.0, 220.0, 100.0],
-        states: vec![CellState::Unknown; 3],
+        states: vec![CellMark::Unknown; 3],
         changed: vec![false; 3],
         x_axis: AxisView {
             name: "brvBins".to_owned(),

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use oxtuner_project::Project;
-use oxtuner_tune::{CellState, StateTable};
+use oxtuner_tune::{CellMark, StateTable};
 
 use crate::contract::AxisKind;
 use crate::contract::editor::table::{AxisView, TableView};
@@ -143,7 +143,7 @@ impl TableView {
                 states.push(
                     state_table
                         .cell(cells_name, row, column)
-                        .unwrap_or(CellState::Unknown),
+                        .unwrap_or(CellMark::Unknown),
                 );
                 let edited = matches!(
                     (
@@ -238,7 +238,7 @@ impl TableView {
             states.push(
                 state_table
                     .cell(cells_name, 0, index)
-                    .unwrap_or(CellState::Unknown),
+                    .unwrap_or(CellMark::Unknown),
             );
             let edited = matches!(
                 (tune.raw_at(cells_name, index), baseline.raw_at(cells_name, index)),

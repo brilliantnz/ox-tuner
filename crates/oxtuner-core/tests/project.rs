@@ -870,7 +870,7 @@ fn the_project_layout_is_stored_in_its_own_state_file() {
     let event = core.next();
     assert_eq!(event.op(), Some(op));
 
-    let state = oxtuner_project::ProjectState::read(dir.path())
+    let state = oxtuner_project::ProjectFile::read(dir.path())
         .expect("the state is readable")
         .expect("the state was written");
     assert_eq!(state.layout, layout);

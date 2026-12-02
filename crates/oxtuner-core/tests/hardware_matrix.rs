@@ -45,7 +45,7 @@ use std::{
 use oxtuner_core::{
     BlockingEventStream, BurnReport, CoreConfig, CoreHandle, CoreReport, CoreThread, Event,
     FailureCode, JournalEntry, LatestFrame, LinkMode, OpId, PortChoice, ReadReport, SaveReport,
-    TableView, TuneStatus, WriteReport, start,
+    TableView, TuneHealth, WriteReport, start,
 };
 use oxtuner_ini::{Definition, SettingsContext};
 use oxtuner_protocol::{BehaviorKind, MsProtocol};
@@ -170,7 +170,7 @@ impl Harness {
         }
     }
 
-    fn status(&self) -> TuneStatus {
+    fn status(&self) -> TuneHealth {
         let op = self.handle.refresh_tune_status().expect("queued");
         match self.wait("tune status", |event| event.op() == Some(op)) {
             Event::TuneStatusRead { status, .. } => status,

@@ -13,8 +13,8 @@ pub(crate) fn strip_suffix_ci<'a>(text: &'a str, suffix: &str) -> Option<&'a str
     tail.eq_ignore_ascii_case(suffix).then(|| &text[..start])
 }
 
-/// Splits a setting name into the flag it selects and its state.
-pub(crate) fn state(name: &str) -> (String, bool) {
+/// Splits a setting name into the flag it selects and whether it is active.
+pub(crate) fn active(name: &str) -> (String, bool) {
     if let Some(stem) = strip_suffix_ci(name, "_OFF") {
         return (stem.to_owned(), false);
     }
@@ -37,16 +37,16 @@ mod tests {
             "enablehardware_test_oFf",
         ] {
             assert_eq!(
-                state(name),
+                active(name),
                 ("enablehardware_test".to_owned(), false),
                 "{name}"
             );
         }
         assert_eq!(
             [
-                state("CELSIUS_ON"),
-                state("celsius_On"),
-                state("CELSIUS_on")
+                active("CELSIUS_ON"),
+                active("celsius_On"),
+                active("CELSIUS_on")
             ],
             [
                 ("CELSIUS".to_owned(), true),

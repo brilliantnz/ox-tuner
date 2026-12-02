@@ -36,7 +36,7 @@ use std::{
 use oxtuner_core::{
     BlockingEventStream, BurnReport, CellEdit, ConnectionView, CoreConfig, CoreHandle, CoreReport,
     CoreThread, Event, JournalEntry, LinkMode, OpId, PortChoice, ProjectView, ReadReport,
-    TableView, TuneStatus, WriteReport, start,
+    TableView, TuneHealth, WriteReport, start,
 };
 
 const WAIT: Duration = Duration::from_secs(120);
@@ -120,7 +120,7 @@ impl Harness {
         }
     }
 
-    fn status(&self) -> TuneStatus {
+    fn status(&self) -> TuneHealth {
         let op = self.handle.refresh_tune_status().expect("queued");
         match self.wait("tune status", |event| event.op() == Some(op)) {
             Event::TuneStatusRead { status, .. } => status,

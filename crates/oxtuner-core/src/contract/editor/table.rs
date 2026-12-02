@@ -1,6 +1,6 @@
 //! One table, shaped for the grid the UI draws.
 
-use oxtuner_tune::CellState;
+use oxtuner_tune::CellMark;
 
 use super::curve::CurveAxes;
 
@@ -28,7 +28,7 @@ pub struct TableView {
     /// Cell values, row-major.
     pub cells: Vec<f64>,
     /// Per-cell write state. `Unknown` until an ECU was read.
-    pub states: Vec<CellState>,
+    pub states: Vec<CellMark>,
     /// Per-cell "differs from the file baseline".
     pub changed: Vec<bool>,
     /// Column axis.
