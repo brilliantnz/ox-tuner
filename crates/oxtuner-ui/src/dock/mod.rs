@@ -393,8 +393,9 @@ impl DockSkin {
     ///
     /// The dock supplies the tab's targets through `TabMenuContext`; the host
     /// owns the labels, disabled states and which commands to offer.
-    pub fn set_tab_menu(&self, menu: TabMenu) {
+    pub fn set_tab_menu(&self, menu: TabMenu, cx: &mut App) {
         *self.shared.tab_menu.borrow_mut() = Some(menu);
+        self.shared.notify(cx);
     }
 
     /// Sets the shape every tab strip in the area draws.

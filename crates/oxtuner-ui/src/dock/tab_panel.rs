@@ -1209,7 +1209,7 @@ mod tests {
         let slot_for_build = Rc::clone(&slot);
         let (_, cx) = cx.add_window_view(move |window, cx| {
             let (area, skin) = DockSkin::dock_area("tab-menu", None, window, cx);
-            skin.set_tab_menu(test_tab_menu());
+            skin.set_tab_menu(test_tab_menu(), cx);
             if let Some(request) = close {
                 skin.set_close_request(request);
             }
@@ -1398,7 +1398,7 @@ mod tests {
         let slot_for_build = Rc::clone(&slot);
         let (_, cx) = cx.add_window_view(move |window, cx| {
             let (area, skin) = DockSkin::dock_area("title-menu", None, window, cx);
-            skin.set_tab_menu(test_tab_menu());
+            skin.set_tab_menu(test_tab_menu(), cx);
             slot_for_build.borrow_mut().replace(area.clone());
 
             Host { area }
