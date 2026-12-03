@@ -14,19 +14,23 @@
 //! # `TuneLayout`
 //!
 //! ```text
-//! magic[8] | header_len u32-le | header (postcard) | payload (postcard)
+//! magic[8] | header_len u32-le | header (postcard) | entry payloads (postcard)
 //! ```
 //!
-//! The header carries the whole key, the `#include` fingerprints and an FNV-1a
-//! payload checksum, so a stale or corrupt entry is rejected before the
-//! definition is deserialized.
+//! The header carries the whole key and one entry per include variant: the
+//! `#include` fingerprints, the payload length and an FNV-1a payload checksum,
+//! so a stale, corrupt or foreign file is rejected before the definition is
+//! deserialized. One key keeps its newest [`KEEP_VARIANTS`] variants, so
+//! switching an include file between two contents hits instead of re-parsing.
 //!
 //! The payload holds the definition with its option tables lifted out, the
 //! distinct tables, and one index per entry. `serde` writes an
 //! `Arc<[BitOption]>` by value at every reference, so a table shared by many
 //! entries was stored once per entry: Speeduino points nineteen entries at one
 //! 65 536 label CAN address list, which made the file 14.4 MiB for 1.2 MiB of
-//! data and made a warm open slower than parsing.
+//! data and made a warm open slower than parsing. Tables are interned by
+//! content rather than by allocation, so two separately allocated tables with
+//! the same labels are stored once too.
 //!
 //! # Invalidation
 //!
@@ -62,8 +66,10 @@ use crate::include::{IncludeBases, normalize_include_name};
 /// own [`PARSER_VERSION`] for the same reason.
 pub const CACHE_FORMAT_VERSION: u32 = 1;
 
-/// Identifies a cache file as ours before any byte is interpreted.
-const MAGIC: &[u8; 8] = b"OXDEFN01";
+/// Identifies a cache file as ours before any byte is interpreted. The suffix
+/// changed with the multi-entry envelope, so a file from an older build misses
+/// immediately instead of being half-decoded.
+const MAGIC: &[u8; 8] = b"OXDEFN02";
 
 /// How many definition entries the cache keeps before pruning older ones.
 ///
@@ -71,6 +77,13 @@ const MAGIC: &[u8; 8] = b"OXDEFN01";
 /// content is a distinct entry. The cap keeps a long-lived cache directory
 /// from growing without bound; the cost of a miss is one parse.
 const KEEP_ENTRIES: usize = 32;
+
+/// How many include variants one key keeps before dropping the oldest.
+///
+/// Editing an include file produces a new variant. The cap is small because
+/// the useful case is switching between two known states (`git switch`), not
+/// keeping every intermediate edit.
+const KEEP_VARIANTS: usize = 4;
 
 /// Refuse to interpret a header longer than this.
 ///
@@ -83,6 +96,11 @@ const MAX_HEADER_BYTES: usize = 1024 * 1024;
 /// A large definition is a few megabytes at most; the cap only stops a stray
 /// or hostile file from being read whole.
 const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Whether the reader's size cap accepts a file of this length.
+fn cache_file_size_fits(bytes: &[u8]) -> bool {
+    u64::try_from(bytes.len()).unwrap_or(u64::MAX) <= MAX_CACHE_BYTES
+}
 
 /// Where a definition came from on this open.
 #[expect(
@@ -152,15 +170,23 @@ struct CacheKey {
     format_version: u32,
 }
 
-/// Everything the cache stores before the payload.
+/// One include variant, before its payload.
+#[derive(Debug, Serialize, Deserialize)]
+struct CacheEntryHeader {
+    includes: Vec<IncludeFingerprint>,
+    /// FNV-1a over this entry's payload bytes.
+    payload: u64,
+    /// Payload length in bytes.
+    length: u32,
+}
+
+/// Everything the cache stores before the payloads.
+///
+/// Entries are newest first and their payloads follow in the same order.
 #[derive(Debug, Serialize, Deserialize)]
 struct CacheHeader {
     key: CacheKey,
-    includes: Vec<IncludeFingerprint>,
-    /// FNV-1a over the payload. Not a security primitive: it catches the
-    /// corruption a crash or a truncated copy leaves behind, and unlike a
-    /// cryptographic digest it does not dominate a warm open.
-    payload: u64,
+    entries: Vec<CacheEntryHeader>,
 }
 
 /// The payload as it is written: the definition with its tables lifted out.
@@ -182,15 +208,55 @@ struct CachePayload {
 }
 
 /// The option tables taken out of a definition before it is written.
+#[derive(Debug)]
 struct LiftedTables {
     constants: Vec<Arc<[BitOption]>>,
     variables: Vec<Arc<[BitOption]>>,
 }
 
+/// A definition with its option tables lifted out, restored on drop.
+///
+/// `store` borrows the caller's definition mutably for the encode. The guard
+/// puts every table back even when encoding fails, so a cache write can never
+/// leave the project's definition without its option lists.
+#[derive(Debug)]
+struct LiftedDefinition<'a> {
+    definition: &'a mut Definition,
+    lifted: Option<LiftedTables>,
+}
+
+impl<'a> LiftedDefinition<'a> {
+    fn take(definition: &'a mut Definition) -> Self {
+        let lifted = lift_tables(definition);
+        Self {
+            definition,
+            lifted: Some(lifted),
+        }
+    }
+
+    fn lifted(&self) -> &LiftedTables {
+        self.lifted
+            .as_ref()
+            .expect("lifted tables are present until the guard drops")
+    }
+
+    fn definition(&self) -> &Definition {
+        self.definition
+    }
+}
+
+impl Drop for LiftedDefinition<'_> {
+    fn drop(&mut self) {
+        if let Some(lifted) = self.lifted.take() {
+            restore_tables(self.definition, lifted);
+        }
+    }
+}
+
 /// Takes every option table out of `definition`, leaving empty tables behind.
 ///
 /// Taking rather than cloning keeps a definition cache write from copying the
-/// whole model; the caller puts the same tables back once the payload is
+/// whole model; the guard puts the same tables back once the payload is
 /// encoded.
 fn lift_tables(definition: &mut Definition) -> LiftedTables {
     let mut constants = Vec::with_capacity(definition.constants.len());
@@ -233,37 +299,70 @@ struct InternedTables {
 }
 
 /// Collects each distinct table once and records which entries use it.
-fn intern_tables(lifted: &LiftedTables) -> InternedTables {
-    let mut seen: HashMap<*const u8, u32> = HashMap::new();
-    let mut tables: Vec<Arc<[BitOption]>> = Vec::new();
+///
+/// Two tables are the same when their contents are the same, regardless of
+/// allocation. Keying on the `Arc` pointer alone would store separately
+/// allocated but identical tables twice and bring back the file bloat this
+/// format exists to avoid.
+fn intern_tables(lifted: &LiftedTables) -> Result<InternedTables, String> {
+    let mut interner = TableInterner::default();
 
-    let mut intern = |options: &Arc<[BitOption]>| -> Option<u32> {
-        if options.is_empty() {
-            return None;
-        }
+    let constants = lifted
+        .constants
+        .iter()
+        .map(|options| interner.intern(options))
+        .collect::<Result<Vec<_>, _>>()?;
+    let variables = lifted
+        .variables
+        .iter()
+        .map(|options| interner.intern(options))
+        .collect::<Result<Vec<_>, _>>()?;
 
-        // The pointer is only used as an identity for this parse: two
-        // entries share a table exactly when their `Arc` allocation is the same.
-        let key = Arc::as_ptr(options).cast::<u8>();
-        if let Some(&index) = seen.get(&key) {
-            return Some(index);
-        }
-
-        let index =
-            u32::try_from(tables.len()).expect("a definition has fewer than u32::MAX tables");
-        tables.push(Arc::clone(options));
-        seen.insert(key, index);
-        Some(index)
-    };
-
-    let constants = lifted.constants.iter().map(&mut intern).collect();
-    let variables = lifted.variables.iter().map(&mut intern).collect();
-
-    InternedTables {
-        tables,
+    Ok(InternedTables {
+        tables: interner.tables,
         constants,
         variables,
+    })
+}
+
+/// Content-addressed table storage for one encode.
+#[derive(Debug, Default)]
+struct TableInterner {
+    tables: Vec<Arc<[BitOption]>>,
+    /// Table indices keyed by content digest. A digest may collide, so each
+    /// candidate is compared in full before it is reused.
+    by_digest: HashMap<u64, Vec<usize>>,
+}
+
+impl TableInterner {
+    /// The stored index for `options`, adding a new table when its contents
+    /// were not stored yet. `Ok(None)` means an empty table.
+    fn intern(&mut self, options: &Arc<[BitOption]>) -> Result<Option<u32>, String> {
+        if options.is_empty() {
+            return Ok(None);
+        }
+
+        let digest = table_digest(options);
+        if let Some(candidates) = self.by_digest.get(&digest) {
+            for &index in candidates {
+                if self.tables[index].as_ref() == options.as_ref() {
+                    return u32::try_from(index).map(Some).map_err(|_| table_limit());
+                }
+            }
+        }
+
+        let index = self.tables.len();
+        let encoded = u32::try_from(index).map_err(|_| table_limit())?;
+        self.tables.push(Arc::clone(options));
+        self.by_digest.entry(digest).or_default().push(index);
+
+        Ok(Some(encoded))
     }
+}
+
+/// The cache cannot index more distinct tables than a `u32`.
+fn table_limit() -> String {
+    "the definition has more distinct option tables than the cache can index".to_owned()
 }
 
 /// Reattaches the stored tables to a definition read back from the cache.
@@ -362,13 +461,164 @@ impl DefinitionCache {
         &self.path
     }
 
-    /// Loads a valid entry, or `None` for any miss reason.
+    /// Loads the newest valid entry whose includes still match, or `None`.
     ///
     /// Every rejection is a normal miss: the caller parses and may overwrite
     /// the file. Nothing here is allowed to make opening a project fail.
     pub(crate) fn load(&self) -> Option<Definition> {
-        // One open and one bounded read instead of a metadata probe followed
-        // by an unbounded read: a stray large file is never held in memory.
+        let bytes = self.read_file()?;
+        let (header, payloads) = decode(&bytes)?;
+
+        if header.key != self.key {
+            tracing::debug!(
+                path = %self.path.display(),
+                "the definition cache key does not match"
+            );
+            return None;
+        }
+
+        let payloads = split_entries(&header, payloads)?;
+        for (entry, payload) in header.entries.iter().zip(payloads) {
+            if !self.includes_match(&entry.includes) {
+                continue;
+            }
+
+            if checksum(payload) != entry.payload {
+                tracing::debug!(
+                    path = %self.path.display(),
+                    "the definition cache payload is corrupt"
+                );
+                continue;
+            }
+
+            if let Some(definition) = decode_payload(payload, &self.path) {
+                return Some(definition);
+            }
+        }
+
+        tracing::debug!(
+            path = %self.path.display(),
+            "no definition cache entry matches the current include files"
+        );
+        None
+    }
+
+    /// Stores a freshly parsed definition, best effort.
+    ///
+    /// The newest include variant replaces any stored copy of the same include
+    /// files and pushes the oldest variant out past [`KEEP_VARIANTS`]. The
+    /// caller's definition is borrowed mutably only for the encode; a guard
+    /// puts every table back before this returns, including when a
+    /// serialization or write step fails.
+    pub(crate) fn store(&self, definition: &mut Definition, includes: &[IncludeFingerprint]) {
+        match self.write(definition, includes) {
+            Ok(prune_needed) => {
+                tracing::debug!(path = %self.path.display(), "the definition cache was written");
+
+                // An existing usable file keeps its place in the directory, so
+                // only a new key or a replaced unusable file can leave the
+                // directory over the entry cap.
+                if prune_needed {
+                    prune(&self.directory);
+                }
+            }
+            Err(error) => {
+                tracing::debug!(
+                    error = %error,
+                    path = %self.path.display(),
+                    "the definition cache was not written"
+                );
+            }
+        }
+    }
+
+    /// Writes one include variant, keeping the variants already stored for
+    /// this key.
+    ///
+    /// Returns whether the directory should be pruned: this write created the
+    /// file or replaced one this build could not reuse.
+    fn write(
+        &self,
+        definition: &mut Definition,
+        includes: &[IncludeFingerprint],
+    ) -> Result<bool, String> {
+        let payload = {
+            let lifted = LiftedDefinition::take(definition);
+            let interned = intern_tables(lifted.lifted())?;
+
+            postcard::to_allocvec(&CachePayloadRef {
+                definition: lifted.definition(),
+                tables: &interned.tables,
+                constants: &interned.constants,
+                variables: &interned.variables,
+            })
+            .map_err(|error| error.to_string())?
+        };
+
+        let existing = self.read_file();
+        let created = existing.is_none();
+        let kept = existing
+            .as_deref()
+            .and_then(|bytes| self.existing_variants(bytes));
+        // A file from another build or a corrupt one is replaced here, so the
+        // directory may already be over the entry cap even though no new file
+        // appears.
+        let replaced_unusable = !created && kept.is_none();
+        let mut variants = kept.unwrap_or_default();
+
+        variants.retain(|(stored, _)| stored != includes);
+        variants.truncate(KEEP_VARIANTS.saturating_sub(1));
+        variants.insert(0, (includes.to_vec(), payload));
+
+        // Never write a file `load` would refuse as implausibly large: drop the
+        // oldest variants until it fits, and refuse a single payload that does
+        // not. A header over its own cap is retried the same way, so an
+        // include-heavy key can still store its newest variant.
+        let mut encoded = encode_variants(&self.key, &variants);
+        while variants.len() > 1
+            && !encoded
+                .as_ref()
+                .is_ok_and(|bytes| cache_file_size_fits(bytes))
+        {
+            variants.pop();
+            encoded = encode_variants(&self.key, &variants);
+        }
+        let encoded = encoded?;
+        if !cache_file_size_fits(&encoded) {
+            return Err("the cache file would exceed the reader's size limit".to_owned());
+        }
+
+        fs::create_dir_all(&self.directory).map_err(|error| error.to_string())?;
+        crate::atomic::write_derived(&self.path, &encoded).map_err(|error| error.to_string())?;
+
+        Ok(created || replaced_unusable)
+    }
+
+    /// The include variants already stored under this key, newest first.
+    ///
+    /// A variant whose payload no longer matches its checksum is dropped: it
+    /// cannot be served, and copying it forward would occupy one of the few
+    /// variant slots.
+    fn existing_variants(&self, bytes: &[u8]) -> Option<Vec<(Vec<IncludeFingerprint>, Vec<u8>)>> {
+        let (header, payloads) = decode(bytes)?;
+        if header.key != self.key {
+            return None;
+        }
+
+        let payloads = split_entries(&header, payloads)?;
+        Some(
+            header
+                .entries
+                .into_iter()
+                .zip(payloads)
+                .filter(|(entry, payload)| checksum(payload) == entry.payload)
+                .map(|(entry, payload)| (entry.includes, payload.to_vec()))
+                .collect(),
+        )
+    }
+
+    /// One bounded read, so a stray large file is never held in memory.
+    fn read_file(&self) -> Option<Vec<u8>> {
         let file = match fs::File::open(&self.path) {
             Ok(file) => file,
             Err(error) => {
@@ -382,6 +632,7 @@ impl DefinitionCache {
                 return None;
             }
         };
+
         let mut bytes = Vec::with_capacity(64 * 1024);
         if file
             .take(MAX_CACHE_BYTES + 1)
@@ -391,6 +642,7 @@ impl DefinitionCache {
             tracing::debug!(path = %self.path.display(), "the definition cache could not be read");
             return None;
         }
+
         if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_CACHE_BYTES {
             tracing::debug!(
                 path = %self.path.display(),
@@ -400,126 +652,52 @@ impl DefinitionCache {
             return None;
         }
 
-        let Some((header, payload)) = decode(&bytes) else {
-            tracing::debug!(path = %self.path.display(), "the definition cache is malformed");
-            return None;
-        };
-
-        if header.key != self.key {
-            tracing::debug!(
-                path = %self.path.display(),
-                "the definition cache key does not match"
-            );
-            return None;
-        }
-
-        if !self.includes_match(&header.includes) {
-            tracing::debug!(
-                path = %self.path.display(),
-                "an included definition file changed"
-            );
-            return None;
-        }
-
-        if checksum(payload) != header.payload {
-            tracing::debug!(
-                path = %self.path.display(),
-                "the definition cache payload is corrupt"
-            );
-            return None;
-        }
-
-        let decoded: CachePayload = match postcard::from_bytes(payload) {
-            Ok(decoded) => decoded,
-            Err(error) => {
-                tracing::debug!(
-                    %error,
-                    path = %self.path.display(),
-                    "the definition cache payload is undecodable"
-                );
-                return None;
-            }
-        };
-
-        let CachePayload {
-            mut definition,
-            tables,
-            constants,
-            variables,
-        } = decoded;
-
-        if attach_tables(&mut definition, &tables, &constants, &variables).is_none() {
-            tracing::debug!(
-                path = %self.path.display(),
-                "the definition cache payload does not match the model it was written from"
-            );
-            return None;
-        }
-
-        if !definition.is_usable() {
-            tracing::debug!(
-                path = %self.path.display(),
-                "the definition cache payload failed validation"
-            );
-            return None;
-        }
-
-        Some(definition)
-    }
-
-    /// Stores a freshly parsed definition, best effort.
-    ///
-    /// A read-only cache directory, a full disk or a serialization failure is
-    /// logged at debug level and ignored: the project is already open.
-    pub(crate) fn store(&self, definition: &mut Definition, includes: &[IncludeFingerprint]) {
-        if let Err(error) = self.write(definition, includes) {
-            tracing::debug!(
-                error = %error,
-                path = %self.path.display(),
-                "the definition cache was not written"
-            );
-            return;
-        }
-
-        tracing::debug!(path = %self.path.display(), "the definition cache was written");
-        prune(&self.directory);
-    }
-
-    fn write(
-        &self,
-        definition: &mut Definition,
-        includes: &[IncludeFingerprint],
-    ) -> Result<(), String> {
-        // The tables are lifted out for the encode and put back afterwards, so
-        // a shared table is written once and the caller keeps the definition
-        // it already parsed.
-        let lifted = lift_tables(definition);
-        let interned = intern_tables(&lifted);
-        let payload = postcard::to_allocvec(&CachePayloadRef {
-            definition,
-            tables: &interned.tables,
-            constants: &interned.constants,
-            variables: &interned.variables,
-        });
-        restore_tables(definition, lifted);
-        let payload = payload.map_err(|error| error.to_string())?;
-
-        let header = CacheHeader {
-            key: self.key.clone(),
-            includes: includes.to_vec(),
-            payload: checksum(&payload),
-        };
-        let encoded = encode(&header, &payload).ok_or_else(|| {
-            "the cache header is larger than the envelope format allows".to_owned()
-        })?;
-
-        fs::create_dir_all(&self.directory).map_err(|error| error.to_string())?;
-        crate::atomic::write_derived(&self.path, &encoded).map_err(|error| error.to_string())
+        Some(bytes)
     }
 
     fn includes_match(&self, includes: &[IncludeFingerprint]) -> bool {
         includes.iter().all(|include| include.matches(&self.bases))
     }
+}
+
+/// Deserializes one entry payload and validates it.
+fn decode_payload(payload: &[u8], path: &Path) -> Option<Definition> {
+    let decoded: CachePayload = match postcard::from_bytes(payload) {
+        Ok(decoded) => decoded,
+        Err(error) => {
+            tracing::debug!(
+                %error,
+                path = %path.display(),
+                "the definition cache payload is undecodable"
+            );
+            return None;
+        }
+    };
+
+    let CachePayload {
+        mut definition,
+        tables,
+        constants,
+        variables,
+    } = decoded;
+
+    if attach_tables(&mut definition, &tables, &constants, &variables).is_none() {
+        tracing::debug!(
+            path = %path.display(),
+            "the definition cache payload does not match the model it was written from"
+        );
+        return None;
+    }
+
+    if !definition.is_usable() {
+        tracing::debug!(
+            path = %path.display(),
+            "the definition cache payload failed validation"
+        );
+        return None;
+    }
+
+    Some(definition)
 }
 
 /// A deterministic fingerprint of everything in the settings context.
@@ -534,26 +712,89 @@ fn settings_digest(settings: &SettingsContext) -> Option<[u8; 32]> {
         .map(|bytes| hash::sha256(&bytes))
 }
 
+/// The offset basis of FNV-1a.
+const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+/// The FNV-1a prime.
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+/// One FNV-1a step.
+fn fnv1a_step(hash: u64, byte: u8) -> u64 {
+    (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
+}
+
 /// FNV-1a over the payload, for corruption detection.
 fn checksum(bytes: &[u8]) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mut hash = FNV_OFFSET_BASIS;
     for &byte in bytes {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        hash = fnv1a_step(hash, byte);
     }
     hash
 }
 
-fn encode(header: &CacheHeader, payload: &[u8]) -> Option<Vec<u8>> {
-    let header = postcard::to_allocvec(header).ok()?;
-    let header_len = u32::try_from(header.len()).ok()?;
+/// Content digest for table interning.
+///
+/// A collision only costs one full comparison, so FNV-1a is enough.
+fn table_digest(options: &[BitOption]) -> u64 {
+    let mut hash = FNV_OFFSET_BASIS;
+    for option in options {
+        for byte in option.value.to_le_bytes() {
+            hash = fnv1a_step(hash, byte);
+        }
+        hash = fnv1a_step(hash, u8::from(option.hidden));
 
-    let mut bytes = Vec::with_capacity(MAGIC.len() + 4 + header.len() + payload.len());
+        for &byte in option.label.as_bytes() {
+            hash = fnv1a_step(hash, byte);
+        }
+
+        // Separate labels so ("ab", "c") and ("a", "bc") differ; UTF-8 never
+        // contains 0xff.
+        hash = fnv1a_step(hash, 0xff);
+    }
+    hash
+}
+
+/// Encodes the header and concatenates the payloads in variant order.
+fn encode_variants(
+    key: &CacheKey,
+    variants: &[(Vec<IncludeFingerprint>, Vec<u8>)],
+) -> Result<Vec<u8>, String> {
+    let mut entries = Vec::with_capacity(variants.len());
+    for (includes, payload) in variants {
+        entries.push(CacheEntryHeader {
+            includes: includes.clone(),
+            payload: checksum(payload),
+            length: u32::try_from(payload.len())
+                .map_err(|_| "the cache payload is larger than the envelope allows".to_owned())?,
+        });
+    }
+
+    let mut encoded = encode(&CacheHeader {
+        key: key.clone(),
+        entries,
+    })?;
+    for (_, payload) in variants {
+        encoded.extend_from_slice(payload);
+    }
+
+    Ok(encoded)
+}
+
+/// The envelope before the payloads: magic, the header length and the header.
+fn encode(header: &CacheHeader) -> Result<Vec<u8>, String> {
+    let header = postcard::to_allocvec(header).map_err(|error| error.to_string())?;
+    if header.len() > MAX_HEADER_BYTES {
+        return Err("the cache header is larger than the envelope format allows".to_owned());
+    }
+
+    let header_len = u32::try_from(header.len())
+        .map_err(|_| "the cache header is larger than the envelope format allows".to_owned())?;
+
+    let mut bytes = Vec::with_capacity(MAGIC.len() + 4 + header.len());
     bytes.extend_from_slice(MAGIC);
     bytes.extend_from_slice(&header_len.to_le_bytes());
     bytes.extend_from_slice(&header);
-    bytes.extend_from_slice(payload);
-    Some(bytes)
+
+    Ok(bytes)
 }
 
 /// The header length field as an index into the cache bytes.
@@ -565,7 +806,8 @@ fn header_length(bytes: [u8; 4]) -> usize {
     u32::from_le_bytes(bytes) as usize
 }
 
-/// Splits a cache file into its header and payload, rejecting bad framing.
+/// Splits a cache file into its header and payload region, rejecting bad
+/// framing.
 fn decode(bytes: &[u8]) -> Option<(CacheHeader, &[u8])> {
     let length_at = MAGIC.len();
     let header_at = length_at + 4;
@@ -584,6 +826,27 @@ fn decode(bytes: &[u8]) -> Option<(CacheHeader, &[u8])> {
 
     let header = postcard::from_bytes(&bytes[header_at..header_end]).ok()?;
     Some((header, &bytes[header_end..]))
+}
+
+/// The payload slice of each header entry, in header order.
+fn split_entries<'a>(header: &CacheHeader, payloads: &'a [u8]) -> Option<Vec<&'a [u8]>> {
+    let mut offset = 0usize;
+    let mut slices = Vec::with_capacity(header.entries.len());
+
+    for entry in &header.entries {
+        let length = usize::try_from(entry.length).ok()?;
+        let end = offset.checked_add(length)?;
+        slices.push(payloads.get(offset..end)?);
+        offset = end;
+    }
+
+    // A derived file has no room for trailing data; accepting it would let a
+    // partially overwritten file pass as structurally sound.
+    if offset != payloads.len() {
+        return None;
+    }
+
+    Some(slices)
 }
 
 /// Removes the oldest entries once the directory holds more than the cap.
@@ -722,6 +985,46 @@ mod tests {
         .expect("parses")
     }
 
+    fn shared_definition() -> Definition {
+        oxtuner_ini::parse_str(
+            "[MegaTune]\nsignature = \"cache test\"\nqueryCommand = \"Q\"\n\n[Constants]\nnPages = 1\npageSize = 8\npage = 1\n#define opts = \"A\", \"B\"\nfirst = bits, U08, 0, [0:1], $opts\nsecond = bits, U08, 1, [0:1], $opts\n",
+            &SettingsContext::new(),
+        )
+        .expect("parses")
+    }
+
+    /// Rewrites the key of a valid stored file, to model a build change.
+    fn rewrite_key(path: &Path, key: CacheKey) {
+        let bytes = fs::read(path).unwrap();
+        let (header, payloads) = decode(&bytes).unwrap();
+        let mut encoded = encode(&CacheHeader {
+            key,
+            entries: header.entries,
+        })
+        .unwrap();
+        encoded.extend_from_slice(payloads);
+        fs::write(path, encoded).unwrap();
+    }
+
+    /// Writes one entry with a payload the writer would not normally produce.
+    fn write_single_entry(
+        cache: &DefinitionCache,
+        payload: &[u8],
+        includes: &[IncludeFingerprint],
+    ) {
+        let header = CacheHeader {
+            key: cache.key.clone(),
+            entries: vec![CacheEntryHeader {
+                includes: includes.to_vec(),
+                payload: checksum(payload),
+                length: u32::try_from(payload.len()).expect("a test payload fits"),
+            }],
+        };
+        let mut encoded = encode(&header).expect("encodes");
+        encoded.extend_from_slice(payload);
+        fs::write(cache.path(), encoded).unwrap();
+    }
+
     #[test]
     fn a_stored_definition_round_trips() {
         let root = temp_dir("roundtrip");
@@ -751,7 +1054,7 @@ mod tests {
             DefinitionCache::new(&root, &base, hash::sha256(bytes), &settings()).expect("key");
         cache.store(&mut definition(), &[]);
 
-        let mut changed = CacheKey {
+        let changed = CacheKey {
             definition: cache.key.definition,
             settings: cache.key.settings,
             source: cache.key.source,
@@ -760,25 +1063,26 @@ mod tests {
             format_version: cache.key.format_version,
         };
         assert_ne!(changed, cache.key);
-
-        changed.parser_version = cache.key.parser_version;
-        changed.format_version = cache.key.format_version + 1;
-        assert_ne!(changed, cache.key);
-
-        let mut header = CacheHeader {
-            key: cache.key.clone(),
-            includes: Vec::new(),
-            payload: checksum(&postcard::to_allocvec(&definition()).unwrap()),
-        };
-        header.key = changed;
-        let payload = postcard::to_allocvec(&definition()).unwrap();
-        let bytes = encode(&header, &payload).expect("encodes");
-        fs::write(cache.path(), bytes).unwrap();
-
+        rewrite_key(cache.path(), changed);
         assert!(
             cache.load().is_none(),
             "an incompatible cache must not be served"
         );
+
+        let changed = CacheKey {
+            definition: cache.key.definition,
+            settings: cache.key.settings,
+            source: cache.key.source,
+            spec_version: cache.key.spec_version,
+            parser_version: cache.key.parser_version,
+            format_version: cache.key.format_version + 1,
+        };
+        rewrite_key(cache.path(), changed);
+        assert!(
+            cache.load().is_none(),
+            "an incompatible cache must not be served"
+        );
+
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -829,6 +1133,153 @@ mod tests {
             "an include that was missing is an input too"
         );
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn switching_between_include_contents_hits_both_variants() {
+        let root = temp_dir("include-variants");
+        let base = root.join("projectCfg");
+        fs::create_dir_all(&base).unwrap();
+        let bytes = b"[MegaTune]\nsignature = \"cache test\"\n#include extra.inc\n";
+        let cache =
+            DefinitionCache::new(&root, &base, hash::sha256(bytes), &settings()).expect("key");
+
+        let canonical_base = fs::canonicalize(&base).expect("canonical base");
+        let bases = IncludeBases::new(std::slice::from_ref(&canonical_base));
+
+        let store = |text: &str| {
+            fs::write(base.join("extra.inc"), text).unwrap();
+            let recorder = IncludeRecorder::new(&bases);
+            assert!(recorder.resolve(include("extra.inc")).is_some());
+            cache.store(&mut definition(), &recorder.finish());
+        };
+
+        store("included = 1\n");
+        store("included = 2\n");
+
+        fs::write(base.join("extra.inc"), "included = 1\n").unwrap();
+        assert!(cache.load().is_some(), "the first variant must still hit");
+
+        fs::write(base.join("extra.inc"), "included = 2\n").unwrap();
+        assert!(cache.load().is_some(), "the second variant must hit");
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_oldest_include_variant_is_dropped() {
+        let root = temp_dir("include-variant-cap");
+        let base = root.join("projectCfg");
+        fs::create_dir_all(&base).unwrap();
+        let bytes = b"[MegaTune]\nsignature = \"cache test\"\n#include extra.inc\n";
+        let cache =
+            DefinitionCache::new(&root, &base, hash::sha256(bytes), &settings()).expect("key");
+
+        let canonical_base = fs::canonicalize(&base).expect("canonical base");
+        let bases = IncludeBases::new(std::slice::from_ref(&canonical_base));
+
+        let store = |index: usize| {
+            fs::write(base.join("extra.inc"), format!("included = {index}\n")).unwrap();
+            let recorder = IncludeRecorder::new(&bases);
+            assert!(recorder.resolve(include("extra.inc")).is_some());
+            cache.store(&mut definition(), &recorder.finish());
+        };
+
+        for index in 0..=KEEP_VARIANTS {
+            store(index);
+        }
+
+        fs::write(base.join("extra.inc"), "included = 0\n").unwrap();
+        assert!(cache.load().is_none(), "the oldest variant was dropped");
+
+        fs::write(
+            base.join("extra.inc"),
+            format!("included = {KEEP_VARIANTS}\n"),
+        )
+        .unwrap();
+        assert!(cache.load().is_some(), "the newest variant is kept");
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_corrupt_variant_does_not_hide_a_valid_one() {
+        let root = temp_dir("corrupt-variant");
+        let base = root.join("projectCfg");
+        fs::create_dir_all(&base).unwrap();
+        let bytes = b"[MegaTune]\nsignature = \"cache test\"\n";
+        let cache =
+            DefinitionCache::new(&root, &base, hash::sha256(bytes), &settings()).expect("key");
+        cache.store(&mut definition(), &[]);
+
+        // Two entries with the same include set, as `store` never writes: the
+        // first one is corrupted so the loader has to reach the second.
+        let raw = fs::read(cache.path()).unwrap();
+        let (header, payloads) = decode(&raw).unwrap();
+        let entry = &header.entries[0];
+        let payload = payloads.to_vec();
+        let mut encoded = encode(&CacheHeader {
+            key: cache.key.clone(),
+            entries: vec![
+                CacheEntryHeader {
+                    includes: entry.includes.clone(),
+                    payload: entry.payload,
+                    length: entry.length,
+                },
+                CacheEntryHeader {
+                    includes: entry.includes.clone(),
+                    payload: entry.payload,
+                    length: entry.length,
+                },
+            ],
+        })
+        .unwrap();
+        encoded.extend_from_slice(&payload);
+        encoded.extend_from_slice(&payload);
+
+        let first_payload = encoded.len() - 2 * payload.len();
+        encoded[first_payload] ^= 0xff;
+        fs::write(cache.path(), encoded).unwrap();
+
+        assert!(
+            cache.load().is_some(),
+            "a corrupt variant must not hide a valid one"
+        );
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn arbitrary_framing_never_panics(
+            lengths in proptest::collection::vec(0u32..16, 0..8),
+            tail in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..64),
+        ) {
+            let header = CacheHeader {
+                key: CacheKey {
+                    definition: [0; 32],
+                    settings: [0; 32],
+                    source: [0; 32],
+                    spec_version: 0,
+                    parser_version: 0,
+                    format_version: 0,
+                },
+                entries: lengths
+                    .into_iter()
+                    .map(|length| CacheEntryHeader {
+                        includes: Vec::new(),
+                        payload: 0,
+                        length,
+                    })
+                    .collect(),
+            };
+            let mut bytes = encode(&header).expect("a fixed header encodes");
+            bytes.extend_from_slice(&tail);
+
+            if let Some((header, payloads)) = decode(&bytes) {
+                let _ = split_entries(&header, payloads);
+            }
+        }
     }
 
     #[test]
@@ -983,14 +1434,6 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
-    fn shared_definition() -> Definition {
-        oxtuner_ini::parse_str(
-            "[MegaTune]\nsignature = \"cache test\"\nqueryCommand = \"Q\"\n\n[Constants]\nnPages = 1\npageSize = 8\npage = 1\n#define opts = \"A\", \"B\"\nfirst = bits, U08, 0, [0:1], $opts\nsecond = bits, U08, 1, [0:1], $opts\n",
-            &SettingsContext::new(),
-        )
-        .expect("parses")
-    }
-
     #[test]
     fn a_shared_option_table_is_written_once_and_comes_back_shared() {
         let root = temp_dir("shared-checksum");
@@ -1024,6 +1467,44 @@ mod tests {
     }
 
     #[test]
+    fn separately_allocated_tables_with_the_same_content_are_stored_once() {
+        let root = temp_dir("content-intern");
+        let base = root.join("projectCfg");
+        fs::create_dir_all(&base).unwrap();
+        let bytes = b"[MegaTune]\nsignature = \"cache test\"\n";
+        let cache =
+            DefinitionCache::new(&root, &base, hash::sha256(bytes), &settings()).expect("key");
+
+        let mut definition = shared_definition();
+        let table = Arc::clone(&definition.constant("first").expect("first").options);
+        let separate: Arc<[BitOption]> = table.iter().cloned().collect();
+        for (_, constant) in definition.constants.iter_mut() {
+            if constant.name == "second" {
+                constant.options = Arc::clone(&separate);
+            }
+        }
+        let first = Arc::clone(&definition.constant("first").expect("first").options);
+        let second = Arc::clone(&definition.constant("second").expect("second").options);
+        assert!(
+            !Arc::ptr_eq(&first, &second),
+            "the test needs two separate allocations"
+        );
+
+        cache.store(&mut definition, &[]);
+        let loaded = cache.load().expect("a stored definition is a hit");
+
+        let first = Arc::clone(&loaded.constant("first").expect("first").options);
+        let second = Arc::clone(&loaded.constant("second").expect("second").options);
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "equal tables are stored once and come back shared"
+        );
+        assert_eq!(loaded, definition, "the model is unchanged");
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn a_payload_that_does_not_describe_the_model_is_a_miss() {
         let root = temp_dir("mismatched-payload");
         let base = root.join("projectCfg");
@@ -1033,27 +1514,21 @@ mod tests {
             DefinitionCache::new(&root, &base, hash::sha256(bytes), &settings()).expect("key");
 
         let mut definition = shared_definition();
-        let lifted = lift_tables(&mut definition);
-        let interned = intern_tables(&lifted);
+        let payload = {
+            let lifted = LiftedDefinition::take(&mut definition);
+            let interned = intern_tables(lifted.lifted()).expect("interning succeeds");
 
-        // One index short: the payload no longer describes this definition.
-        let constants = interned.constants[..interned.constants.len() - 1].to_vec();
-        let payload = postcard::to_allocvec(&CachePayloadRef {
-            definition: &definition,
-            tables: &interned.tables,
-            constants: &constants,
-            variables: &interned.variables,
-        })
-        .expect("encodes");
-        restore_tables(&mut definition, lifted);
-
-        let header = CacheHeader {
-            key: cache.key.clone(),
-            includes: Vec::new(),
-            payload: checksum(&payload),
+            // One index short: the payload no longer describes this definition.
+            let constants = interned.constants[..interned.constants.len() - 1].to_vec();
+            postcard::to_allocvec(&CachePayloadRef {
+                definition: lifted.definition(),
+                tables: &interned.tables,
+                constants: &constants,
+                variables: &interned.variables,
+            })
+            .expect("encodes")
         };
-        let encoded = encode(&header, &payload).expect("encodes");
-        fs::write(cache.path(), encoded).unwrap();
+        write_single_entry(&cache, &payload, &[]);
 
         assert!(
             cache.load().is_none(),
@@ -1065,10 +1540,15 @@ mod tests {
 
     #[test]
     fn a_payload_in_the_previous_format_is_a_miss() {
-        // The payload gained the table list and the per-entry indices. An entry
-        // written before that has a valid header and checksum but a payload
-        // that ends where the definition ends, so decoding it fails and the
-        // open falls back to parsing.
+        // An entry written by the previous build has the old magic and the
+        // single-entry layout. It must miss before anything is interpreted.
+        #[derive(Serialize)]
+        struct PreviousHeader {
+            key: CacheKey,
+            includes: Vec<IncludeFingerprint>,
+            payload: u64,
+        }
+
         let root = temp_dir("old-format");
         let base = root.join("projectCfg");
         fs::create_dir_all(&base).unwrap();
@@ -1076,14 +1556,19 @@ mod tests {
         let cache =
             DefinitionCache::new(&root, &base, hash::sha256(bytes), &settings()).expect("key");
 
-        let definition = definition();
-        let payload = postcard::to_allocvec(&definition).expect("encodes");
-        let header = CacheHeader {
+        let payload = postcard::to_allocvec(&definition()).expect("encodes");
+        let header = postcard::to_allocvec(&PreviousHeader {
             key: cache.key.clone(),
             includes: Vec::new(),
             payload: checksum(&payload),
-        };
-        let encoded = encode(&header, &payload).expect("encodes");
+        })
+        .expect("encodes");
+
+        let mut encoded = Vec::new();
+        encoded.extend_from_slice(b"OXDEFN01");
+        encoded.extend_from_slice(&u32::try_from(header.len()).unwrap().to_le_bytes());
+        encoded.extend_from_slice(&header);
+        encoded.extend_from_slice(&payload);
         fs::write(cache.path(), encoded).unwrap();
 
         assert!(
@@ -1092,5 +1577,21 @@ mod tests {
         );
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn lifting_restores_the_tables_on_every_path() {
+        let mut definition = shared_definition();
+        {
+            let lifted = LiftedDefinition::take(&mut definition);
+            let first = lifted.definition().constant("first").expect("first");
+            assert!(first.options.is_empty(), "the encode sees lifted tables");
+        }
+
+        let first = definition.constant("first").expect("first");
+        assert!(
+            !first.options.is_empty(),
+            "the guard puts the tables back on drop"
+        );
     }
 }

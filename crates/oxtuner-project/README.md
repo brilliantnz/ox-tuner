@@ -40,7 +40,11 @@ mode or elevated privileges and is left to manual verification.
 
 The cache key hashes the ordered base list. The cache header then fingerprints
 each resolved include's winning base, normalized name, canonical identity and
-content hash, so editing, moving or retargeting an include is a cache miss.
+content hash, so editing, moving or retargeting an include is a cache miss. One
+key keeps its newest few include variants, so switching an include file back to
+a previous content hits instead of re-parsing. Option tables are interned by
+content, so a table the parser shared, or two separately allocated tables with
+the same labels, are stored once.
 Existing cache envelopes miss and rebuild; `CACHE_FORMAT_VERSION` stays pinned
 and derived caches remain disposable: delete the cache folder instead of bumping
 a format version.
