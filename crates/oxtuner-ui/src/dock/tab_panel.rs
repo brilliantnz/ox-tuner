@@ -22,7 +22,7 @@ use gpui_kit::base::{
     },
     spring,
 };
-use gpui_kit::component::menu::DropdownMenu as _;
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use gpui_kit::component::{
     ActiveTheme as _, Colorize as _, IconName, Selectable as _, Sizable as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
@@ -36,7 +36,8 @@ use gpui_kit::{
 };
 
 use crate::dock::{
-    ClosePanel, PanelControl, PanelHandle, PanelStyle, SkinShared, ToggleZoom, toggle_dock_by_user,
+    ClosePanel, PanelControl, PanelHandle, PanelStyle, SkinShared, TabMenuContext, ToggleZoom,
+    toggle_dock_by_user,
 };
 use crate::tabs::{Tab, TabBar};
 
@@ -256,6 +257,62 @@ pub(crate) struct TabGroupSkin {
     last_active_ix: Rc<Cell<Option<usize>>>,
 }
 
+/// Describes what a right-clicked tab's menu can act on.
+///
+/// `visible` maps a bar child index to the group's panel index, so "left" and
+/// "right" follow what the user sees. Only panels the dock would let go become
+/// targets: a pinned page reports `closable() == false`, the same gate the X
+/// button uses. The host decides which of these commands to show or disable.
+fn tab_menu_context(
+    group: &TabGroupContext,
+    shared: &Rc<SkinShared>,
+    visible: &[usize],
+    clicked: usize,
+    enabled: bool,
+    cx: &App,
+) -> TabMenuContext {
+    // Ask the host before each close, then let the dock remove the panel.
+    // Stop at the first refusal so only one confirmation dialog is open.
+    let close = {
+        let group = group.clone();
+        let shared = Rc::clone(shared);
+        move |ids: &[PanelId], window: &mut Window, cx: &mut App| {
+            for &id in ids {
+                // A host may pass ids it found elsewhere; never ask about a
+                // panel the dock would refuse to close anyway.
+                if !group.is_panel_closable(id, cx) {
+                    continue;
+                }
+                if !shared.request_close(id, window, cx) {
+                    break;
+                }
+                group.close(id, window, cx);
+            }
+        }
+    };
+
+    // A collapsed strip is a way back in, not a place to rearrange tabs, so
+    // the X button is hidden there too. Offer the commands but with no targets.
+    if !enabled || clicked >= visible.len() {
+        return TabMenuContext::new(None, Vec::new(), Vec::new(), Vec::new(), Rc::new(close));
+    }
+
+    let panel_id = |ix: usize| group.panels().get(ix).map(|panel| panel.panel_id(cx));
+    let closable = |ixs: &[usize]| {
+        ixs.iter()
+            .filter_map(|&ix| panel_id(ix))
+            .filter(|id| group.is_panel_closable(*id, cx))
+            .collect::<Vec<_>>()
+    };
+
+    let one = closable(std::slice::from_ref(&visible[clicked]));
+    let all = closable(visible);
+    let left = closable(&visible[..clicked]);
+    let right = closable(&visible[clicked.saturating_add(1)..]);
+
+    TabMenuContext::new(one.first().copied(), all, left, right, Rc::new(close))
+}
+
 impl TabGroupSkin {
     pub(crate) fn new(shared: Rc<SkinShared>) -> Self {
         Self {
@@ -434,7 +491,7 @@ impl TabGroupSkin {
         let title_style = handle.and_then(|handle| handle.title_style(cx));
         let drag = tab_drag(group, ix, cx);
 
-        h_flex()
+        let row = h_flex()
             .id("tab-title")
             .test_support()
             .justify_between()
@@ -507,8 +564,23 @@ impl TabGroupSkin {
                             group.drop_item(item.clone(), None, window, cx);
                         }
                     })
+            });
+
+        // A lone document draws a title row instead of a tab strip; the host's
+        // tab menu still applies, with commands disabled where they cannot act.
+        if let Some(build) = self.shared.tab_menu() {
+            row.context_menu({
+                let group = group.clone();
+                let shared = Rc::clone(&self.shared);
+                move |menu, _, cx| {
+                    let targets = tab_menu_context(&group, &shared, &[ix], 0, true, cx);
+                    build(targets, menu, cx)
+                }
             })
             .into_any_element()
+        } else {
+            row.into_any_element()
+        }
     }
 
     /// The full tab bar.
@@ -551,7 +623,13 @@ impl TabGroupSkin {
             }
         }
 
-        TabBar::new("tab-bar")
+        // The bar numbers children among visible tabs; the menu maps that
+        // index back to the group's panel index before closing anything.
+        // This is the list the frame drew, so the menu follows what was on
+        // screen even if the layout changes before the right-click.
+        let menu_visible = visible.clone();
+
+        let bar = TabBar::new("tab-bar")
             .with_variant(self.shared.tab_variant())
             .track_scroll(&self.scroll_handle)
             .when(has_leading, |this| {
@@ -749,8 +827,22 @@ impl TabGroupSkin {
                         .child(self.render_toolbar(group, window, cx))
                         .children(right_button),
                 )
+            });
+
+        if let Some(build) = self.shared.tab_menu() {
+            bar.context_menu({
+                let group = group.clone();
+                let shared = Rc::clone(&self.shared);
+                move |ix, menu, _, cx| {
+                    let targets =
+                        tab_menu_context(&group, &shared, &menu_visible, ix, !collapsed, cx);
+                    build(targets, menu, cx)
+                }
             })
             .into_any_element()
+        } else {
+            bar.into_any_element()
+        }
     }
 }
 
@@ -919,24 +1011,36 @@ impl TabGroupRenderer for TabGroupSkin {
 mod tests {
     use std::{cell::RefCell, rc::Rc};
 
-    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::component::menu::PopupMenuItem;
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     use gpui_kit::{
-        App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
-        TestAppContext, Window, div,
+        App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Modifiers,
+        MouseButton, Render, TestAppContext, VisualTestContext, Window, div,
     };
 
     use super::*;
-    use crate::dock::{DockArea, DockLayout, DockSkin, Panel, PanelEvent, panel_handle};
+    use crate::dock::{DockArea, DockLayout, DockSkin, Panel, PanelEvent, TabMenu, panel_handle};
 
     /// A panel with nothing but a name, for a layout that only moves it.
     struct Probe {
         focus_handle: FocusHandle,
+        closable: bool,
     }
 
     impl Probe {
         fn new(cx: &mut App) -> Entity<Self> {
+            Self::create(cx, true)
+        }
+
+        /// A pinned workspace page: the tab menu must never close it.
+        fn pinned(cx: &mut App) -> Entity<Self> {
+            Self::create(cx, false)
+        }
+
+        fn create(cx: &mut App, closable: bool) -> Entity<Self> {
             cx.new(|cx| Self {
                 focus_handle: cx.focus_handle(),
+                closable,
             })
         }
     }
@@ -944,6 +1048,10 @@ mod tests {
     impl gpui_kit::base::dock::Panel for Probe {
         fn panel_name(&self) -> &'static str {
             "Probe"
+        }
+
+        fn closable(&self, _: &App) -> bool {
+            self.closable
         }
     }
 
@@ -1037,5 +1145,315 @@ mod tests {
             left_group, right_group,
             "the panel joins the group whose title row it was dropped on"
         );
+    }
+
+    /// The menu the app installs, simplified to plain labels for these tests.
+    fn test_tab_menu() -> TabMenu {
+        Rc::new(|targets, menu, _| {
+            let clicked = targets.clicked();
+            let all = targets.all().to_vec();
+            let left = targets.left().to_vec();
+            let right = targets.right().to_vec();
+
+            menu.item(
+                PopupMenuItem::new("Close")
+                    .disabled(clicked.is_none())
+                    .on_click({
+                        let targets = targets.clone();
+                        move |_, window, cx| {
+                            if let Some(id) = clicked {
+                                targets.close(&[id], window, cx);
+                            }
+                        }
+                    }),
+            )
+            .item(
+                PopupMenuItem::new("Close All")
+                    .disabled(all.is_empty())
+                    .on_click({
+                        let targets = targets.clone();
+                        move |_, window, cx| targets.close(&all, window, cx)
+                    }),
+            )
+            .item(
+                PopupMenuItem::new("Close Left")
+                    .disabled(left.is_empty())
+                    .on_click({
+                        let targets = targets.clone();
+                        move |_, window, cx| targets.close(&left, window, cx)
+                    }),
+            )
+            .item(
+                PopupMenuItem::new("Close Right")
+                    .disabled(right.is_empty())
+                    .on_click(move |_, window, cx| targets.close(&right, window, cx)),
+            )
+        })
+    }
+
+    /// Opens one tab group with a pinned page and three closable documents.
+    fn open_menu_case<'a>(
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<DockArea>, Vec<PanelId>, &'a mut VisualTestContext) {
+        open_menu_case_with(cx, None)
+    }
+
+    /// Same fixture, with a host that decides whether a panel may close.
+    fn open_menu_case_with<'a>(
+        cx: &'a mut TestAppContext,
+        close: Option<crate::dock::CloseRequest>,
+    ) -> (Entity<DockArea>, Vec<PanelId>, &'a mut VisualTestContext) {
+        cx.update(gpui_kit::init);
+
+        let slot: Rc<RefCell<Option<Entity<DockArea>>>> = Rc::default();
+        let slot_for_build = Rc::clone(&slot);
+        let (_, cx) = cx.add_window_view(move |window, cx| {
+            let (area, skin) = DockSkin::dock_area("tab-menu", None, window, cx);
+            skin.set_tab_menu(test_tab_menu());
+            if let Some(request) = close {
+                skin.set_close_request(request);
+            }
+            slot_for_build.borrow_mut().replace(area.clone());
+
+            Host { area }
+        });
+
+        let area = slot
+            .borrow_mut()
+            .take()
+            .expect("the window built the dock area");
+        let ids = cx.update(|window, cx| {
+            let pinned = panel_handle(Probe::pinned(cx));
+            let first = panel_handle(Probe::new(cx));
+            let second = panel_handle(Probe::new(cx));
+            let third = panel_handle(Probe::new(cx));
+            let ids = vec![
+                pinned.panel_id(cx),
+                first.panel_id(cx),
+                second.panel_id(cx),
+                third.panel_id(cx),
+            ];
+
+            let layout = DockLayout::tabs()
+                .panel_view(pinned, cx)
+                .panel_view(first, cx)
+                .panel_view(second, cx)
+                .panel_view(third, cx);
+            area.update(cx, |area, cx| area.set_center(layout, window, cx));
+
+            ids
+        });
+
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+        (area, ids, cx)
+    }
+
+    /// Right-clicks the tab at `bar_ix`, then activates a named menu item.
+    ///
+    /// The fixture has no hidden panels, so `bar_ix` is also the panel index;
+    /// a hidden-panel case needs a position-aware tab lookup here.
+    fn pick(cx: &mut VisualTestContext, bar_ix: usize, label: &str) {
+        let press = cx.update(|window, _| window.find(bar_ix).bounds().center());
+        cx.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+
+        let item = cx.update(|window, _| window.find_by_label(label).bounds().center());
+        cx.simulate_click(item, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+    }
+
+    fn held(area: &Entity<DockArea>, ids: &[PanelId], cx: &App) -> Vec<PanelId> {
+        let tree = area
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .expect("the center region is installed");
+
+        ids.iter()
+            .copied()
+            .filter(|id| tree.contains_panel(*id))
+            .collect()
+    }
+
+    #[gpui_kit::test]
+    fn a_tab_menu_offers_every_command_disabling_those_without_targets(cx: &mut TestAppContext) {
+        let (_, _, cx) = open_menu_case(cx);
+
+        // The pinned tab is child 0: Close has no target; the documents to its
+        // right do, so Close All and Close Right stay enabled.
+        let press = cx.update(|window, _| window.find(0usize).bounds().center());
+        cx.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+
+        let states = cx.update(|window, _| {
+            [
+                ("Close", window.find_by_label("Close").disabled()),
+                ("Close All", window.find_by_label("Close All").disabled()),
+                ("Close Left", window.find_by_label("Close Left").disabled()),
+                (
+                    "Close Right",
+                    window.find_by_label("Close Right").disabled(),
+                ),
+            ]
+        });
+
+        assert_eq!(
+            states,
+            [
+                ("Close", Some(true)),
+                ("Close All", None),
+                ("Close Left", Some(true)),
+                ("Close Right", None),
+            ],
+            "every command is visible; only targetless ones are disabled"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_tab_menu_closes_only_the_clicked_tab(cx: &mut TestAppContext) {
+        let (area, ids, cx) = open_menu_case(cx);
+
+        // Index 2 is the second document, between two other tabs.
+        pick(cx, 2, "Close");
+
+        let remaining = cx.update(|_, cx| held(&area, &ids, cx));
+        assert_eq!(
+            remaining,
+            vec![ids[0], ids[1], ids[3]],
+            "only the clicked tab closes"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_refused_close_stops_the_rest_of_a_batch(cx: &mut TestAppContext) {
+        let calls: Rc<RefCell<usize>> = Rc::default();
+        let count = Rc::clone(&calls);
+        let (area, ids, cx) = open_menu_case_with(
+            cx,
+            Some(Rc::new(move |_, _, _| {
+                *count.borrow_mut() += 1;
+                false
+            })),
+        );
+
+        pick(cx, 2, "Close All");
+
+        let remaining = cx.update(|_, cx| held(&area, &ids, cx));
+        assert_eq!(remaining, ids, "a refusal leaves every panel open");
+        assert_eq!(
+            *calls.borrow(),
+            1,
+            "one refusal asks once, so no confirmation dialogs stack"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_tab_menu_closes_every_document_but_the_pinned_page(cx: &mut TestAppContext) {
+        let (area, ids, cx) = open_menu_case(cx);
+
+        pick(cx, 2, "Close All");
+
+        let remaining = cx.update(|_, cx| held(&area, &ids, cx));
+        assert_eq!(remaining, vec![ids[0]], "the pinned page is never closed");
+    }
+
+    #[gpui_kit::test]
+    fn a_tab_menu_closes_documents_left_of_the_click(cx: &mut TestAppContext) {
+        let (area, ids, cx) = open_menu_case(cx);
+
+        pick(cx, 2, "Close Left");
+
+        let remaining = cx.update(|_, cx| held(&area, &ids, cx));
+        assert_eq!(
+            remaining,
+            vec![ids[0], ids[2], ids[3]],
+            "the pinned page to the left stays"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_tab_menu_on_a_pinned_tab_never_closes_that_tab(cx: &mut TestAppContext) {
+        let (area, ids, cx) = open_menu_case(cx);
+
+        pick(cx, 0, "Close All");
+
+        let remaining = cx.update(|_, cx| held(&area, &ids, cx));
+        assert_eq!(
+            remaining,
+            vec![ids[0]],
+            "the pinned tab keeps its place while documents close"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_lone_document_can_be_closed_from_its_title_row_menu(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+
+        let slot: Rc<RefCell<Option<Entity<DockArea>>>> = Rc::default();
+        let slot_for_build = Rc::clone(&slot);
+        let (_, cx) = cx.add_window_view(move |window, cx| {
+            let (area, skin) = DockSkin::dock_area("title-menu", None, window, cx);
+            skin.set_tab_menu(test_tab_menu());
+            slot_for_build.borrow_mut().replace(area.clone());
+
+            Host { area }
+        });
+
+        let area = slot
+            .borrow_mut()
+            .take()
+            .expect("the window built the dock area");
+        let (pinned_id, document_id) = cx.update(|window, cx| {
+            let pinned = panel_handle(Probe::pinned(cx));
+            let document = panel_handle(Probe::new(cx));
+            let ids = (pinned.panel_id(cx), document.panel_id(cx));
+
+            let layout = DockLayout::h_split()
+                .child(DockLayout::tabs().panel_view(pinned, cx), None)
+                .child(DockLayout::tabs().panel_view(document, cx), None);
+            area.update(cx, |area, cx| area.set_center(layout, window, cx));
+
+            ids
+        });
+
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+
+        let rows = cx.update(|window, _| window.find_all("tab-title"));
+        let [_, document_row] = rows.as_slice() else {
+            panic!("both groups draw a title row");
+        };
+        let press = document_row.bounds().center();
+        cx.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+
+        let item = cx.update(|window, _| window.find_by_label("Close").bounds().center());
+        cx.simulate_click(item, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+
+        let remaining = cx.update(|_, cx| held(&area, &[pinned_id, document_id], cx));
+        assert_eq!(
+            remaining,
+            vec![pinned_id],
+            "a lone document closes from its title row menu"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_tab_menu_closes_documents_right_of_the_click(cx: &mut TestAppContext) {
+        let (area, ids, cx) = open_menu_case(cx);
+
+        pick(cx, 2, "Close Right");
+
+        let remaining = cx.update(|_, cx| held(&area, &ids, cx));
+        assert_eq!(remaining, vec![ids[0], ids[1], ids[2]]);
     }
 }

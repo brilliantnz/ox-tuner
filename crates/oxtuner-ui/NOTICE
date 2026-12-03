@@ -18,6 +18,13 @@ changes in 0.12.0 live in gpui-component itself, which is consumed unmodified.
 The one-panel title row also opts into `test_support()`, so the drop-target
 test can find the two rows a split draws.
 
+The dock exposes `set_tab_menu`; the app builds the tab menu. Close, Close All,
+Close Left and Close Right are always present and disabled when their target
+set is empty. The skin supplies the visible tab order and the same
+`is_panel_closable` gate as the X button through `TabMenuContext`, so pinned
+pages such as the cluster and realtime tabs are never targets. Each close goes
+through the host's close request, which asks about unsaved work.
+
 When the pin moved to gpui-component 0.11.0 (27 Nov 2026), the changes that
 reached this copy were applied: the upstream GPUI blanket `IntoElement` impl
 replaced the local impl on the resize tracker, and the folder-tab path uses a

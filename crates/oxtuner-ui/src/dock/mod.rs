@@ -36,6 +36,7 @@ use std::{
     rc::Rc,
 };
 
+use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, SharedString, WeakEntity, Window, actions,
 };
@@ -145,6 +146,79 @@ pub type TabPicked = Rc<dyn Fn(PanelId, &mut App)>;
 /// the panel holds unsaved work.
 pub type CloseRequest = Rc<dyn Fn(PanelId, &mut Window, &mut App) -> bool>;
 
+/// Builds the menu shown when a tab is right-clicked.
+///
+/// The host owns the labels and decides which commands to offer. The context
+/// supplies the panels behind the visible tabs and a close operation that
+/// keeps the dock's own constraints and the host's close request.
+pub type TabMenu = Rc<dyn Fn(TabMenuContext, PopupMenu, &mut App) -> PopupMenu>;
+
+/// What a tab menu can act on, in the order the tabs are drawn.
+#[derive(Clone)]
+pub struct TabMenuContext {
+    clicked: Option<PanelId>,
+    all: Vec<PanelId>,
+    left: Vec<PanelId>,
+    right: Vec<PanelId>,
+    close: Rc<dyn Fn(&[PanelId], &mut Window, &mut App)>,
+}
+
+impl std::fmt::Debug for TabMenuContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TabMenuContext")
+            .field("clicked", &self.clicked)
+            .field("all", &self.all)
+            .field("left", &self.left)
+            .field("right", &self.right)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TabMenuContext {
+    /// The panel under the pointer, when the dock would let it close.
+    pub fn clicked(&self) -> Option<PanelId> {
+        self.clicked
+    }
+
+    /// Every panel the dock would let this menu close.
+    pub fn all(&self) -> &[PanelId] {
+        &self.all
+    }
+
+    /// Closable panels to the left of the clicked tab.
+    pub fn left(&self) -> &[PanelId] {
+        &self.left
+    }
+
+    /// Closable panels to the right of the clicked tab.
+    pub fn right(&self) -> &[PanelId] {
+        &self.right
+    }
+
+    /// Ask the host first, then close `panels` through the dock.
+    ///
+    /// Stops at the first refusal so only one confirmation dialog is open.
+    pub fn close(&self, panels: &[PanelId], window: &mut Window, cx: &mut App) {
+        (self.close)(panels, window, cx);
+    }
+
+    pub(crate) fn new(
+        clicked: Option<PanelId>,
+        all: Vec<PanelId>,
+        left: Vec<PanelId>,
+        right: Vec<PanelId>,
+        close: Rc<dyn Fn(&[PanelId], &mut Window, &mut App)>,
+    ) -> Self {
+        Self {
+            clicked,
+            all,
+            left,
+            right,
+            close,
+        }
+    }
+}
+
 /// What every part of the skin reads, and the dock area it belongs to.
 ///
 /// The renderer is the only skin-owned object in the picture, so the settings
@@ -169,6 +243,8 @@ pub(crate) struct SkinShared {
     tab_picked: RefCell<Option<TabPicked>>,
     /// Asked before a panel closes.
     close_request: RefCell<Option<CloseRequest>>,
+    /// Builds the menu for a right-clicked tab.
+    tab_menu: RefCell<Option<TabMenu>>,
 }
 
 impl SkinShared {
@@ -203,6 +279,12 @@ impl SkinShared {
         };
 
         request(panel, window, cx)
+    }
+
+    /// Whether the host asked for a tab menu. Without one, no menu is attached
+    /// to the tab strip or the title row.
+    pub(crate) fn tab_menu(&self) -> Option<TabMenu> {
+        self.tab_menu.borrow().clone()
     }
 
     /// Reports a pick, when a host asked for one.
@@ -274,6 +356,7 @@ impl DockSkin {
                 resize_started_open: Cell::new(false),
                 tab_picked: RefCell::new(None),
                 close_request: RefCell::new(None),
+                tab_menu: RefCell::new(None),
             }),
         })
     }
@@ -304,6 +387,14 @@ impl DockSkin {
     /// next; the dock does not remember the request.
     pub fn set_close_request(&self, request: CloseRequest) {
         *self.shared.close_request.borrow_mut() = Some(request);
+    }
+
+    /// Sets the builder for the menu shown on a right-clicked tab.
+    ///
+    /// The dock supplies the tab's targets through `TabMenuContext`; the host
+    /// owns the labels, disabled states and which commands to offer.
+    pub fn set_tab_menu(&self, menu: TabMenu) {
+        *self.shared.tab_menu.borrow_mut() = Some(menu);
     }
 
     /// Sets the shape every tab strip in the area draws.
