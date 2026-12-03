@@ -152,9 +152,10 @@ fn a_tab_menu_shows_all_commands_with_disabled_states(cx: &mut TestAppContext) {
 
     let item_width =
         visual.update(|window, _| window.find_by_label("Close All").bounds().size.width);
+    // The menu's 176px floor is inset by up to 16px of horizontal padding.
     assert!(
-        item_width >= px(160.),
-        "the tab menu is wider than the component's 8rem floor: {item_width:?}"
+        item_width >= px(176.) - px(16.),
+        "the tab menu keeps its wide floor: {item_width:?}"
     );
 }
 
