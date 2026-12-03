@@ -153,6 +153,9 @@ impl WorkspaceDock {
         // The dock supplies the visible tabs behind a right-click; the app owns
         // the labels and shows every command, disabling the ones with no target.
         skin.set_tab_menu(Rc::new(|targets: TabMenuContext, menu, _cx| {
+            // Wider than the component's 8rem (128px) floor, so the scoped
+            // labels read as one column without stretching across the window.
+            let menu = menu.min_w(px(176.));
             let clicked = targets.clicked();
             let all = targets.all().to_vec();
             let left = targets.left().to_vec();

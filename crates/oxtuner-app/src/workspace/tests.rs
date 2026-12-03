@@ -149,6 +149,13 @@ fn a_tab_menu_shows_all_commands_with_disabled_states(cx: &mut TestAppContext) {
         ],
         "the app shows every tab command and disables the ones with no target"
     );
+
+    let item_width =
+        visual.update(|window, _| window.find_by_label("Close All").bounds().size.width);
+    assert!(
+        item_width >= px(160.),
+        "the tab menu is wider than the component's 8rem floor: {item_width:?}"
+    );
 }
 
 #[gpui_kit::test]
