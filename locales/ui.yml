@@ -625,6 +625,15 @@ app:
       en: Reading the definition and tune. The editor appears as soon as they are ready.
     read_only:
       en: 'Read-only: %{reason}'
+  tab_menu:
+    close:
+      en: Close
+    close_all:
+      en: Close All
+    close_left:
+      en: Close Left
+    close_right:
+      en: Close Right
   close_unsaved:
     title:
       en: Unsaved changes

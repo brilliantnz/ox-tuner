@@ -6,10 +6,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, Context, Entity, IntoElement, Point, Render, TestAppContext,
-    Window, WindowBounds, WindowOptions, div, px, size,
+    AnyWindowHandle, App, Bounds, Context, Entity, IntoElement, Modifiers, MouseButton, Point,
+    Render, TestAppContext, Window, WindowBounds, WindowOptions, div, px, size,
 };
 use oxtuner_core::{FailureCode, GateState, MenuNode, MenuNodeKind};
 use oxtuner_ui::dock::{BasePanel as _, PaneRef};
@@ -111,6 +111,52 @@ fn pinned(workspace: &Entity<WorkspaceDock>, cx: &App) -> Vec<PanelId> {
         PanelId::from(workspace.cluster.entity_id()),
         PanelId::from(workspace.realtime.entity_id()),
     ]
+}
+
+#[gpui_kit::test]
+fn a_tab_menu_shows_all_commands_with_disabled_states(cx: &mut TestAppContext) {
+    let (handle, _, _) = open(cx);
+    let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+
+    visual.update(gpui_kit::test::TestWindowExt::render_frame);
+    let press = visual.update(|window, _| window.find(0usize).bounds().center());
+    visual.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+    visual.run_until_parked();
+    visual.update(gpui_kit::test::TestWindowExt::render_frame);
+
+    // Only the pinned cluster and realtime pages exist, so none of the
+    // commands has a target. They are still shown, all disabled.
+    let states = visual.update(|window, _| {
+        [
+            ("Close", window.find_by_label("Close").disabled()),
+            ("Close All", window.find_by_label("Close All").disabled()),
+            ("Close Left", window.find_by_label("Close Left").disabled()),
+            (
+                "Close Right",
+                window.find_by_label("Close Right").disabled(),
+            ),
+        ]
+    });
+
+    assert_eq!(
+        states,
+        [
+            ("Close", Some(true)),
+            ("Close All", Some(true)),
+            ("Close Left", Some(true)),
+            ("Close Right", Some(true)),
+        ],
+        "the app shows every tab command and disables the ones with no target"
+    );
+
+    let item_width =
+        visual.update(|window, _| window.find_by_label("Close All").bounds().size.width);
+    // The menu's 176px floor is inset by up to 16px of horizontal padding.
+    assert!(
+        item_width >= px(176.) - px(16.),
+        "the tab menu keeps its wide floor: {item_width:?}"
+    );
 }
 
 #[gpui_kit::test]

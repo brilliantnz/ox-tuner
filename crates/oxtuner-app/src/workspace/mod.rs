@@ -29,6 +29,7 @@ use gpui_kit::base::v_flex;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Context, Entity, EntityId, EventEmitter,
@@ -38,7 +39,7 @@ use gpui_kit::{
 use oxtuner_core::{MenuNode, MenuNodeKind, SaveReport};
 use oxtuner_ui::dock::{
     BasePanelView, DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, Panel,
-    PanelId, PanelStyle, panel_handle,
+    PanelId, PanelStyle, TabMenuContext, panel_handle,
 };
 use oxtuner_ui::tabs::TabVariant;
 
@@ -148,6 +149,55 @@ impl WorkspaceDock {
                 })
                 .unwrap_or(true)
         }));
+
+        // The dock supplies the visible tabs behind a right-click; the app owns
+        // the labels and shows every command, disabling the ones with no target.
+        skin.set_tab_menu(
+            Rc::new(|targets: TabMenuContext, menu, _cx| {
+                // Wider than the component's 8rem (128px) floor, so the scoped
+                // labels read as one column without stretching across the window.
+                let menu = menu.min_w(px(176.));
+                let clicked = targets.clicked();
+                let all = targets.all().to_vec();
+                let left = targets.left().to_vec();
+                let right = targets.right().to_vec();
+
+                menu.item(
+                    PopupMenuItem::new(t!("app.tab_menu.close"))
+                        .disabled(clicked.is_none())
+                        .on_click({
+                            let targets = targets.clone();
+                            move |_, window, cx| {
+                                if let Some(id) = clicked {
+                                    targets.close(&[id], window, cx);
+                                }
+                            }
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(t!("app.tab_menu.close_all"))
+                        .disabled(all.is_empty())
+                        .on_click({
+                            let targets = targets.clone();
+                            move |_, window, cx| targets.close(&all, window, cx)
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(t!("app.tab_menu.close_left"))
+                        .disabled(left.is_empty())
+                        .on_click({
+                            let targets = targets.clone();
+                            move |_, window, cx| targets.close(&left, window, cx)
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(t!("app.tab_menu.close_right"))
+                        .disabled(right.is_empty())
+                        .on_click(move |_, window, cx| targets.close(&right, window, cx)),
+                )
+            }),
+            cx,
+        );
 
         let layout = DockLayout::tabs()
             .panel_view(panel_handle(cluster.clone()), cx)
